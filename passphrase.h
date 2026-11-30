@@ -1,6 +1,3 @@
-#ifndef PASSPHRASE_H
-#define PASSPHRASE_H
-
 // Reading the passphrase: from a file or on the terminal, never from the
 // command line (which every local user can see). The functions return a
 // malloc()ed string, to be wiped with wipeMemory() and freed, or NULL if
@@ -17,5 +14,3 @@ int passphraseTerminalAvailable();
 // Asks for the passphrase on the terminal, with echo off. confirm: ask for
 // it twice, and fail if the two don't match.
 char* readPassphraseTerminal(int confirm);
-
-#endif

@@ -56,6 +56,17 @@ explains the core concepts and the invariants that every change must keep.
 
 - Language: C99.
 - Naming: camelCase functions (e.g. `addToDynArray`).
+- File names: camelCase too (e.g. `actionFiles.c`, `bucseTests.py`). An
+  implementation of an abstraction is named `abstraction_implementation`,
+  with an underscore between the two: `destinations/dest_local.c` and
+  `dest_ssh.c` implement `dest.h`, `encryption/encr_aes.c` and `encr_none.c`
+  implement `encr.h`.
+- Headers: no include guards (`#ifndef X_H` / `#define X_H`), and a `.h`
+  file includes nothing, not even system headers. Each `.c` file includes
+  every header it needs itself, once, in an order where each header comes
+  after the ones it depends on (system headers first, then e.g. `dest.h`
+  before `actionFiles.h`). A header that needs others says so in a comment
+  at its top, e.g. `// needs <stdint.h>`.
 - Error handling: return non-zero on error; failures must propagate to
   FUSE. Check every allocation, also `addToDynArray()`. Once an operation
   has written its action file, it can't fail any more: it allocates

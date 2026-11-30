@@ -4,6 +4,8 @@
  * Main file of the fuse application used to mount bucse filesystems.
  */
 
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

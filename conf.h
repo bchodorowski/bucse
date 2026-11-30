@@ -14,7 +14,7 @@ struct bucse_config {
 
 extern struct bucse_config conf;
 
-#include <stddef.h>
+// needs <stddef.h> (size_t)
 
 void confInit();
 void confCleanup();

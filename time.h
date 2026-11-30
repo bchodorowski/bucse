@@ -1,4 +1,4 @@
-#include <stdint.h>
+// needs <stdint.h>
 
 // the current time in microseconds since the epoch (the unit of action times)
 int64_t getCurrentTime();

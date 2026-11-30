@@ -4,6 +4,8 @@
  * The program for creating and initializing a bucse repository.
  */
 
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <getopt.h>
