@@ -35,12 +35,16 @@ void confCleanup()
 		free(conf.passphraseFile);
 		conf.passphraseFile = NULL;
 	}
+	if (conf.snapshot) {
+		free(conf.snapshot);
+		conf.snapshot = NULL;
+	}
 }
 
 int confIsReadOnly()
 {
-	// TODO: is read only or snapshot from given datetime requested
-	return conf.readOnly;
+	// a historic snapshot can't be changed
+	return conf.readOnly || conf.snapshot != NULL;
 }
 
 // Overwrites a secret with zeros. A memset() of a buffer that is never read

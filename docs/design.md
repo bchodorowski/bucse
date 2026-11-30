@@ -315,6 +315,24 @@ flushed yet) where the undone action had removed a file or a directory is put
 aside, and put back once all actions are applied again (taking the file
 that is there then, if nothing was written to the local one).
 
+## Historic snapshots
+
+`bucse-mount -S TIME` (`--snapshot=TIME`, `-o snapshot=TIME`) mounts the
+repository as it was at TIME, a UTC time in the ISO 8601 format
+`YYYY-MM-DDTHH:MM:SS[.ffffff]Z` (e.g. `2026-01-31T18:30:00Z`; `date -u
++%FT%TZ` prints the current one). Every action with a later time is ignored,
+also one found while it is mounted; an action at exactly TIME is applied.
+bucse writes all the actions of an action file with the same time, so an
+operation that writes several (a rename) is in the snapshot as a whole or not
+at all. A snapshot is always read only, like `-R`.
+
+The snapshot follows action times, not when the actions were uploaded: an
+action that arrives later with an earlier time (e.g. from a client that was
+offline) is in it, so the same snapshot can show more after it does. Action
+times come from the clients' clocks, pushed forward by the Lamport clock (see
+"Action time"), so with a client whose clock is far ahead they can be later
+than when the actions were done, and a snapshot then misses them.
+
 ## Non-goals
 
 - `RENAME_EXCHANGE` of a directory (with another directory or with a file)

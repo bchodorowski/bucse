@@ -930,6 +930,16 @@ static int undoAction(Action* action)
 static DynArray actions;
 static DynArray actionsPending;
 
+// actions with a later time are ignored (a historic snapshot)
+static int hasSnapshotTime = 0;
+static int64_t snapshotTime;
+
+void setSnapshotTime(int64_t t)
+{
+	hasSnapshotTime = 1;
+	snapshotTime = t;
+}
+
 // parses actions json document and appends actionsPending array with the results;
 // returns non-zero if the document as a whole is invalid, or if there is no
 // memory for one of its actions: then none of them is added, so that the
@@ -979,6 +989,12 @@ static int parseAction(char* buf, size_t size)
 			continue;
 		}
 		int64_t time = json_object_get_int64(timeField);
+		// bucse writes every action of an action file with the same time,
+		// so a snapshot has either all of them or none
+		if (hasSnapshotTime && time > snapshotTime) {
+			logPrintf(LOG_VERBOSE_DEBUG, "parseAction: action after the snapshot time ignored\n");
+			continue;
+		}
 
 		// parse size
 		json_object* sizeField;

@@ -70,6 +70,9 @@ void actionsCleanup();
 // serializes actions into the JSON document of one action file
 char* serializeActions(Action** actionsToSerialize, size_t count);
 int64_t getNewActionTime();
+// mounts a historic snapshot: actions with a later time (in microseconds since
+// the epoch) are ignored
+void setSnapshotTime(int64_t t);
 // makes room for count local actions; encryptAndAddActionFiles() calls it
 // before it writes an action file, so that adding its actions with
 // addAction() can't fail

@@ -182,6 +182,10 @@ static struct fuse_opt bucse_opts[] = {
 	BUCSE_OPT("-I %d", fullCheckInterval, 0),
 	BUCSE_OPT("no_watch", noWatch, 1),
 	BUCSE_OPT("-W", noWatch, 1),
+	BUCSE_OPT("snapshot=%s", snapshot, 0),
+	BUCSE_OPT("-S %s", snapshot, 0),
+	// see --passphrase-file=
+	BUCSE_OPT("--snapshot=%s", snapshot, 0),
 
 	FUSE_OPT_KEY("-V",             KEY_VERSION),
 	FUSE_OPT_KEY("--version",      KEY_VERSION),
@@ -239,7 +243,14 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"                           them every check_interval seconds (e.g. when\n"
 				"                           other clients write to the repository over a\n"
 				"                           network filesystem, which inotify doesn't see)\n"
-				"    -W                     same as '-ono_watch'\n");
+				"    -W                     same as '-ono_watch'\n"
+				"    -o snapshot=TIME       mount the repository read only, as it was at\n"
+				"                           TIME: a UTC time YYYY-MM-DDTHH:MM:SS[.ffffff]Z,\n"
+				"                           e.g. 2026-01-31T18:30:00Z (date -u +%%FT%%TZ\n"
+				"                           prints the current one); actions with a later\n"
+				"                           time are ignored\n"
+				"    -S TIME                same as '-osnapshot=TIME'\n"
+				"    --snapshot=TIME        same as '-osnapshot=TIME'\n");
 		exit(0);
 
 	case KEY_VERSION:
@@ -547,7 +558,8 @@ static void hideCommandLinePassphrase(int argc, char** argv)
 		} else if (strncmp(arg, "-o", 2) == 0) {
 			hideOptionGroupPassphrase(arg + 2);
 		} else if (strcmp(arg, "-r") == 0 || strcmp(arg, "-v") == 0
-				|| strcmp(arg, "-i") == 0 || strcmp(arg, "-P") == 0) {
+				|| strcmp(arg, "-i") == 0 || strcmp(arg, "-P") == 0
+				|| strcmp(arg, "-S") == 0) {
 			// the next argument is this option's value, not an option
 			i++;
 		}
@@ -609,6 +621,20 @@ int main(int argc, char** argv)
 		fuse_opt_free_args(&args);
 		confCleanup();
 		return 2;
+	}
+	if (conf.snapshot != NULL) {
+		int64_t snapshotTime;
+		if (parseUtcTime(conf.snapshot, &snapshotTime) != 0) {
+			logPrintf(LOG_ERROR, "invalid snapshot time '%s', expected a UTC time "
+				"YYYY-MM-DDTHH:MM:SS[.ffffff]Z, e.g. 2026-01-31T18:30:00Z\n", conf.snapshot);
+			recursivelyFreeFilesystem(root);
+			fuse_opt_free_args(&args);
+			confCleanup();
+			return 2;
+		}
+		setSnapshotTime(snapshotTime);
+		logPrintf(LOG_NOTE, "mounting a read-only snapshot of the repository at %s\n",
+			conf.snapshot);
 	}
 	if (cacheInit() != 0) {
 		logPrintf(LOG_ERROR, "cache initialization failed\n");

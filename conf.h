@@ -10,6 +10,8 @@ struct bucse_config {
 	int checkInterval;
 	int fullCheckInterval;
 	int noWatch;
+	// the time of a historic snapshot (see parseUtcTime()), or NULL
+	char *snapshot;
 };
 
 extern struct bucse_config conf;
