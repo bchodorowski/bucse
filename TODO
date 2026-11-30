@@ -8,9 +8,6 @@
  - whitepaper
 - warning when using poor password strength (zxcvbn-c?)
 - investigate a memory leak in libfuse when using fsstress
-- local and ssh destinations: when not watching (no inotify/inotifywait), stat actions/ before listing it and skip the listing when its
-  mtime hasn't changed; list again when the mtime is very recent (mtime granularity can be 1 s,
-  a file added in the same second would be missed)
 - s3 destination. To decide first:
   - listing only new action files with ListObjectsV2 StartAfter needs action file names that
     sort by time (e.g. a timestamp prefix) -- repository format change, discuss first; needs a
@@ -20,3 +17,5 @@
   - HTTP library (libcurl?) and AWS request signing (openssl) -- a new dependency
 - PBKDF2-SHA1 with 1 iteration -- crypto-related, discuss first
 - aes encryption backend (AES-256-CBC) has no integrity check (MAC); consider authenticated encryption, e.g. AES-GCM
+- listing actions/ compares every listed name with every handled one (findActionName() is a linear
+  search), N x M per listing: keep the handled names sorted (binary search) or in a hash set
