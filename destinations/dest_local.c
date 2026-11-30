@@ -8,6 +8,7 @@
 // for syncfs()
 #define _GNU_SOURCE
 
+#include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/inotify.h>
 
 #include <json.h>
 
@@ -26,6 +28,7 @@
 #include "../log.h"
 
 #include "dest.h"
+#include "actionFiles.h"
 
 static char* repositoryPath;
 static char* repositoryJsonFilePath;
@@ -33,74 +36,8 @@ static char* repositoryFilePath;
 static char* repositoryActionsPath;
 static char* repositoryStoragePath;
 
-static ActionAddedCallback cachedActionAddedCallback;
-static FlushActionsAddedCallback cachedFlushActionsAddedCallback;
-
-// TODO: the same code is in dest_ssh.c. Fix it.
-// TODO: rename to ActionNames [?]
-typedef struct {
-	char* names;
-	int64_t len;
-	int64_t size;
-} Actions;
-
-static int addAction(Actions *actions, char* newActionName)
-{
-	int oldActionsSize = actions->size;
-
-	if (actions->len == actions->size) {
-		int newActionSize;
-
-		if (actions->size == 0) {
-			newActionSize = 16;
-		} else {
-			newActionSize = oldActionsSize * 2;
-		}
-
-		char* newNames = malloc(newActionSize * MAX_ACTION_NAME_LEN);
-		if (newNames == NULL) {
-			logPrintf(LOG_ERROR, "addAction: malloc(): %s\n", strerror(errno));
-			return 1;
-		}
-		if (actions->names != NULL) {
-			memcpy(newNames, actions->names, oldActionsSize * MAX_ACTION_NAME_LEN);
-			free(actions->names);
-		}
-		actions->names = newNames;
-		actions->size = newActionSize;
-	}
-
-	snprintf(actions->names + (MAX_ACTION_NAME_LEN * actions->len), MAX_ACTION_NAME_LEN, "%s", newActionName);
-	actions->len++;
-
-	return 0;
-}
-
-static void freeActions(Actions *actions)
-{
-	if (actions->names != NULL) {
-		free(actions->names);
-	}
-	actions->names = NULL;
-	actions->len = actions->size = 0;
-}
-
-static char* getAction(Actions *actions, int index)
-{
-	return actions->names + (MAX_ACTION_NAME_LEN * index);
-}
-
-static int findAction(Actions *actions, char* actionNameToFound)
-{
-	for (int i=0; i<actions->len; i++) {
-		if (strncmp(actions->names + (MAX_ACTION_NAME_LEN * i), actionNameToFound, MAX_ACTION_NAME_LEN) == 0) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-static Actions handledActions;
+// how this destination finds new action files, defined below
+static ActionFileSource localSource;
 
 // set when a storage file was written but storage/ hasn't been synced since
 static int storageUnsynced;
@@ -265,7 +202,7 @@ void destLocalShutdown()
 		repositoryPath = NULL;
 	}
 
-	freeActions(&handledActions);
+	actionFilesShutdown(&localSource);
 }
 
 int destLocalCreateDirs()
@@ -419,11 +356,7 @@ int destLocalAddActionFile(char* filename, char *buf, size_t size)
 		return 4;
 	}
 
-	// if it can't be remembered, the file is read again, and its actions
-	// are dropped as duplicates
-	if (addAction(&handledActions, filename) != 0) {
-		logPrintf(LOG_WARNING, "destLocalAddActionFile: out of memory, action file %s will be read again\n", filename);
-	}
+	actionFilesMarkHandled(filename);
 	return 0;
 }
 
@@ -521,41 +454,18 @@ int destLocalGetRepositoryFile(char *buf, size_t *size)
 	return 0;
 }
 
-int destLocalSetCallbackActionAdded(ActionAddedCallback callback)
-{
-	cachedActionAddedCallback = callback;
-	return 0;
-}
-
-int destLocalSetCallbackFlushActionsAdded(FlushActionsAddedCallback callback)
-{
-	cachedFlushActionsAddedCallback = callback;
-	return 0;
-}
-
 int destLocalIsTickable()
 {
 	return 1;
 }
 
-int destLocalTick()
+static int destLocalListActionFiles(ActionNames* names)
 {
-	// list the actions directory every conf.checkInterval ticks
-	static int counter = 0;
-	if (--counter > 0) {
-		return 0;
-	}
-	counter = conf.checkInterval;
-
 	DIR *actionsDir = opendir(repositoryActionsPath);
 	if (actionsDir == NULL) {
-		logPrintf(LOG_WARNING, "destLocalTick: opendir(): %s\n", strerror(errno));
-		return 0;
+		logPrintf(LOG_WARNING, "destLocalListActionFiles: opendir(): %s\n", strerror(errno));
+		return 1;
 	}
-
-	Actions newActions;
-	memset(&newActions, 0, sizeof(Actions));
-	int flushNeeded = 0;
 
 	for (;;) {
 		errno = 0;
@@ -563,127 +473,179 @@ int destLocalTick()
 		if (actionDir == NULL && errno == 0) {
 			break;
 		} else if (errno) {
-			logPrintf(LOG_WARNING, "destLocalTick: readdir(): %s\n", strerror(errno));
-
+			logPrintf(LOG_WARNING, "destLocalListActionFiles: readdir(): %s\n", strerror(errno));
 			closedir(actionsDir);
-			return 0;
+			return 2;
 		}
-		if (actionDir && actionDir->d_name[0] == '.') {
+		if (actionDir->d_name[0] == '.') {
 			continue;
 		}
-
-		// TODO: consider optimizing by keeping handledActions sorted and searching with binary search
-		
-		// is the action not already handled?
-		if (findAction(&handledActions, actionDir->d_name) == -1
-			&& addAction(&newActions, actionDir->d_name) != 0) {
-			logPrintf(LOG_WARNING, "destLocalTick: out of memory, action file %s will be read on a later listing\n", actionDir->d_name);
+		if (addActionName(names, actionDir->d_name) != 0) {
+			closedir(actionsDir);
+			return 3;
 		}
 	}
 	closedir(actionsDir);
 
-	logPrintf(LOG_DEBUG, "new actions count: %" PRId64 "\n", newActions.len);
+	return 0;
+}
 
+static int destLocalReadActionFile(const char* name, char** buf, size_t* size)
+{
 	char* actionFilePath = malloc(MAX_FILEPATH_LEN);
 	if (actionFilePath == NULL) {
-		logPrintf(LOG_ERROR, "destLocalTick: malloc(): %s\n", strerror(errno));
+		logPrintf(LOG_ERROR, "destLocalReadActionFile: malloc(): %s\n", strerror(errno));
+		return 2;
+	}
+	snprintf(actionFilePath, MAX_FILEPATH_LEN, "%s/%s", repositoryActionsPath, name);
 
+	FILE* file = fopen(actionFilePath, "r");
+	free(actionFilePath);
+	if (file == NULL) {
+		if (errno == ENOENT) {
+			return ACTION_FILE_MISSING;
+		}
+		logPrintf(LOG_ERROR, "destLocalReadActionFile: fopen(): %s\n", strerror(errno));
+		return 3;
+	}
+
+	// get file size, handle errors if any
+	int fseekRes = fseek(file, 0, SEEK_END);
+	if (fseekRes < 0 ) {
+		logPrintf(LOG_ERROR, "destLocalReadActionFile: fseek(): %s\n", strerror(errno));
+		fclose(file);
+		return 4;
+	}
+	long ftellRes = ftell(file);
+	if (ftellRes < 0 ) {
+		logPrintf(LOG_ERROR, "destLocalReadActionFile: ftell(): %s\n", strerror(errno));
+		fclose(file);
+		return 5;
+	}
+	fseekRes = fseek(file, 0, SEEK_SET);
+	if (fseekRes < 0 ) {
+		logPrintf(LOG_ERROR, "destLocalReadActionFile: fseek(): %s\n", strerror(errno));
+		fclose(file);
+		return 6;
+	}
+	size_t actionFileSize = (size_t)ftellRes;
+
+	// at least 1 byte, so that an empty file doesn't look like a failure
+	char* actionFileBuf = malloc(actionFileSize > 0 ? actionFileSize : 1);
+	if (actionFileBuf == NULL) {
+		logPrintf(LOG_ERROR, "destLocalReadActionFile: malloc(): %s\n", strerror(errno));
+		fclose(file);
+		return 7;
+	}
+
+	size_t bytesRead = 0;
+	while (!feof(file) && !ferror(file) && bytesRead < actionFileSize) {
+		bytesRead += fread(actionFileBuf + bytesRead, 1, actionFileSize - bytesRead, file);
+	}
+	if (ferror(file)) {
+		logPrintf(LOG_ERROR, "destLocalReadActionFile: ferror() returned a non-zero value\n");
+		free(actionFileBuf);
+		fclose(file);
+		return 8;
+	}
+	fclose(file);
+
+	*buf = actionFileBuf;
+	*size = bytesRead;
+	return 0;
+}
+
+// inotify instance watching actions/, -1 when not watching
+static int inotifyFd = -1;
+
+static int destLocalStartWatch()
+{
+	inotifyFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	if (inotifyFd < 0) {
+		logPrintf(LOG_WARNING, "destLocalStartWatch: inotify_init1(): %s\n", strerror(errno));
 		return 1;
 	}
-
-	for (int i=0; i<newActions.len; i++) {
-		logPrintf(LOG_VERBOSE_DEBUG, "handle new action: %s\n", getAction(&newActions, i));
-
-		snprintf(actionFilePath, MAX_FILEPATH_LEN, "%s/%s", repositoryActionsPath, getAction(&newActions, i));
-
-		FILE* file = fopen(actionFilePath, "r");
-		if (file == NULL) {
-			if (errno == ENOENT) {
-				// removed since the listing, e.g. packed into a tar
-				// file by bucse-archive
-				logPrintf(LOG_DEBUG, "action file %s removed, skipped\n", getAction(&newActions, i));
-			} else {
-				logPrintf(LOG_ERROR, "destLocalTick: fopen(): %s\n", strerror(errno));
-			}
-			continue;
-		}
-
-		// get file size, handle errors if any
-		int fseekRes = fseek(file, 0, SEEK_END);
-		if (fseekRes < 0 ) {
-			logPrintf(LOG_ERROR, "destLocalTick: fseek(): %s\n", strerror(errno));
-			fclose(file);
-			continue;
-		}
-		long ftellRes = ftell(file);
-		if (ftellRes < 0 ) {
-			logPrintf(LOG_ERROR, "destLocalTick: ftell(): %s\n", strerror(errno));
-			fclose(file);
-			continue;
-		}
-		fseekRes = fseek(file, 0, SEEK_SET);
-		if (fseekRes < 0 ) {
-			logPrintf(LOG_ERROR, "destLocalTick: fseek(): %s\n", strerror(errno));
-			fclose(file);
-			continue;
-		}
-		size_t actionFileSize = (size_t)ftellRes;
-
-		char* actionFileBuf = malloc(actionFileSize);
-		if (actionFileBuf == NULL) {
-			logPrintf(LOG_ERROR, "destLocalTick: malloc(): %s\n", strerror(errno));
-			fclose(file);
-			continue;
-		}
-
-		size_t bytesRead = 0;
-		while (!feof(file) && !ferror(file) && bytesRead < actionFileSize) {
-			bytesRead += fread(actionFileBuf + bytesRead, 1, actionFileSize - bytesRead, file);
-		}
-		if (ferror(file)) {
-			logPrintf(LOG_ERROR, "destLocalTick: ferror() returned a non-zero value\n");
-			free(actionFileBuf);
-			fclose(file);
-			continue;
-		}
-		fclose(file);
-
-		if (cachedActionAddedCallback) {
-			// marked as handled only if accepted; a rejected file (e.g. not
-			// completely uploaded yet) is read again on the next tick
-			if (cachedActionAddedCallback(getAction(&newActions, i), actionFileBuf, bytesRead) == 0) {
-				// if it can't be remembered, the file is read again,
-				// and its actions are dropped as duplicates
-				if (addAction(&handledActions, getAction(&newActions, i)) != 0) {
-					logPrintf(LOG_WARNING, "action file %s: out of memory, it will be read again\n", getAction(&newActions, i));
-				}
-			} else {
-				logPrintf(LOG_WARNING, "action file %s rejected, it will be read again\n", getAction(&newActions, i));
-			}
-			flushNeeded = 1;
-		} else {
-			logPrintf(LOG_ERROR, "destLocalTick: no action added callback\n");
-		}
-		free(actionFileBuf);
+	// An action file is written under its final name, so it's complete
+	// when it's closed after writing (IN_CLOSE_WRITE); a tar file of packed
+	// actions is renamed when complete (IN_MOVED_TO). If actions/ itself
+	// is removed or moved, the watch no longer sees the directory that is
+	// listed (IN_DELETE_SELF, IN_MOVE_SELF).
+	if (inotify_add_watch(inotifyFd, repositoryActionsPath, IN_CLOSE_WRITE | IN_MOVED_TO
+		| IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR) < 0) {
+		logPrintf(LOG_WARNING, "destLocalStartWatch: inotify_add_watch(): %s\n", strerror(errno));
+		close(inotifyFd);
+		inotifyFd = -1;
+		return 2;
 	}
-	free(actionFilePath);
-	
-	freeActions(&newActions);
-
-	if (flushNeeded) {
-		if (cachedFlushActionsAddedCallback) {
-			cachedFlushActionsAddedCallback();
-		} else {
-			logPrintf(LOG_ERROR, "destLocalTick: no flush actions added callback\n");
-		}
-	}
-
 	return 0;
+}
+
+static int destLocalPollWatch(ActionNames* names)
+{
+	// aligned for struct inotify_event, as in inotify(7)
+	char buf[4096] __attribute__ ((aligned(__alignof__(struct inotify_event))));
+	int result = WATCH_OK;
+
+	for (;;) {
+		ssize_t len = read(inotifyFd, buf, sizeof(buf));
+		if (len < 0 && errno == EINTR) {
+			continue;
+		}
+		if (len < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+			break;
+		}
+		if (len <= 0) {
+			logPrintf(LOG_WARNING, "destLocalPollWatch: read(): %s\n",
+				len < 0 ? strerror(errno) : "end of file");
+			return WATCH_FAILED;
+		}
+
+		const struct inotify_event* event;
+		for (char* p = buf; p < buf + len; p += sizeof(struct inotify_event) + event->len) {
+			event = (const struct inotify_event*)p;
+
+			if (event->mask & IN_Q_OVERFLOW) {
+				// events were dropped
+				result = WATCH_LIST;
+			} else if (event->mask & (IN_IGNORED | IN_UNMOUNT | IN_DELETE_SELF | IN_MOVE_SELF)) {
+				logPrintf(LOG_WARNING, "destLocalPollWatch: %s was removed, moved or unmounted\n",
+					repositoryActionsPath);
+				return WATCH_FAILED;
+			} else if (event->len > 0 && !(event->mask & IN_ISDIR) && event->name[0] != '.') {
+				if (addActionName(names, event->name) != 0) {
+					result = WATCH_LIST;
+				}
+			}
+		}
+	}
+
+	return result;
+}
+
+static void destLocalStopWatch()
+{
+	if (inotifyFd >= 0) {
+		close(inotifyFd);
+		inotifyFd = -1;
+	}
+}
+
+static ActionFileSource localSource = {
+	.listActionFiles = destLocalListActionFiles,
+	.readActionFile = destLocalReadActionFile,
+	.startWatch = destLocalStartWatch,
+	.pollWatch = destLocalPollWatch,
+	.stopWatch = destLocalStopWatch,
+};
+
+int destLocalTick()
+{
+	return actionFilesTick(&localSource);
 }
 
 int destLocalPostInit()
 {
-	return destLocalTick();
+	return actionFilesPostInit(&localSource);
 }
 
 Destination destinationLocal = {
@@ -698,8 +660,8 @@ Destination destinationLocal = {
 	.getRepositoryJsonFile = destLocalGetRepositoryJsonFile,
 	.putRepositoryFile = destLocalPutRepositoryFile,
 	.getRepositoryFile = destLocalGetRepositoryFile,
-	.setCallbackActionAdded = destLocalSetCallbackActionAdded,
-	.setCallbackFlushActionsAdded = destLocalSetCallbackFlushActionsAdded,
+	.setCallbackActionAdded = actionFilesSetCallbackActionAdded,
+	.setCallbackFlushActionsAdded = actionFilesSetCallbackFlushActionsAdded,
 	.isTickable = destLocalIsTickable,
 	.tick = destLocalTick,
 };

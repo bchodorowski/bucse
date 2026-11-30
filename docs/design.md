@@ -68,11 +68,11 @@ Ranked: when goals conflict, the higher one wins.
   file name), and a file removed after it listed the directory is skipped.
   For `ssh://` it runs itself on the remote host through ssh.
 - `operations/` — FUSE callbacks.
-- `destinations/` — storage backends. Each destination decides on its own
-  how it finds new action files (its `tick()` is called about once a second),
-  so destinations can work very differently, e.g. list the actions directory,
-  or wait for notifications. A full listing is still made at least every
-  `check_interval` seconds (`-i`, default 10) as a fallback.
+- `destinations/` — storage backends. How new action files are found is
+  shared (`destinations/actionFiles.c`, its tick is called about once a
+  second); each destination only lists the actions directory, reads an
+  action file, and, if it can, watches the directory (see "Finding new
+  action files").
 - `encryption/` — encryption backends.
 
 ## Repository layout
@@ -145,8 +145,9 @@ inconsistent state. This rests on two rules:
   server that modifies files on purpose (`aes` has no integrity check). A
   truncated file is rejected as a whole, so a half-written action is never
   applied. A rejected file, or one that can't
-  be read, is not marked as handled: bucse-mount reads it again on the next
-  check, so an upload that was still in progress is picked up when it
+  be read, is not marked as handled: bucse-mount reads it again every
+  `check_interval` seconds (and when it is completed later, see "Finding new
+  action files"), so an upload that was still in progress is picked up when it
   completes. A tar file of packed actions is rejected if it can't be
   unpacked or doesn't end with the end-of-archive marker (two 512-byte
   blocks of zeros, which tar files must have); the entries read before the error are applied, and are removed
@@ -179,6 +180,43 @@ SFTP can't sync a directory, so with the ssh destination the new files'
 directory entries depend on the server's filesystem (ext4, for example,
 commits them with the file's fsync). If the server doesn't support
 `fsync@openssh.com`, bucse-mount warns and nothing is synced.
+
+## Finding new action files
+
+Listing `actions/` is expensive in a big repository, especially over ssh, so
+bucse-mount watches the directory and reads a file as soon as it is complete
+(on the next tick, about once a second):
+
+- **local:** inotify on `actions/`. An action file is written under its final
+  name, so it is complete when it's closed after writing (`IN_CLOSE_WRITE`);
+  a tar file of packed actions is renamed when complete (`IN_MOVED_TO`).
+- **ssh:** `inotifywait` (inotify-tools) runs on the server, in an exec
+  channel of the same ssh session, and reports the same events (and the
+  removal or move of `actions/` itself, which it doesn't report otherwise). This needs a
+  Linux server with inotify-tools and a shell; on an sftp-only server, or
+  without inotifywait, starting the watch fails (after up to 5 seconds) and
+  listing is used. The command ends when the channel's stdin is closed or
+  inotifywait exits, killing its process group, so nothing stays behind on
+  the server.
+
+The watch is started before the first listing, so a file written in between
+is either listed or reported. While it works, `actions/` is listed only
+every `full_check_interval` seconds (`-I`, default 300), in case it missed
+something; after an event queue overflow it is listed at once. Without a
+watch (`-o no_watch`, the destination can't watch, or starting it failed) it
+is listed every `check_interval` seconds (`-i`, default 10). If the watch
+fails later (e.g. `actions/` was removed or moved, or inotifywait exited),
+bucse-mount lists at once and then every `check_interval` seconds, until it is
+remounted.
+
+inotify only sees changes made through the local kernel: when other clients
+write to the repository over a network filesystem (NFS, SMB, sshfs, ...),
+use `-o no_watch`, or their actions are found only by the listing every
+`full_check_interval` seconds.
+
+A rejected file, or one that can't be read, is kept in a list and read again
+every `check_interval` seconds without a listing, until it is accepted or
+removed.
 
 ## Concurrent changes
 

@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -8,6 +9,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <time.h>
 
 #include <json.h>
 
@@ -18,6 +20,7 @@
 #include "../log.h"
 
 #include "dest.h"
+#include "actionFiles.h"
 
 static char* repositoryUser;
 static char* repositoryHost;
@@ -29,73 +32,8 @@ static char* repositoryFilePath;
 static char* repositoryActionsPath;
 static char* repositoryStoragePath;
 
-static ActionAddedCallback cachedActionAddedCallback;
-static FlushActionsAddedCallback cachedFlushActionsAddedCallback;
-
-// TODO: rename to ActionNames [?]
-typedef struct {
-	char* names;
-	int64_t len;
-	int64_t size;
-} Actions;
-
-static int addAction(Actions *actions, char* newActionName)
-{
-	int oldActionsSize = actions->size;
-
-	if (actions->len == actions->size) {
-		int newActionSize;
-
-		if (actions->size == 0) {
-			newActionSize = 16;
-		} else {
-			newActionSize = oldActionsSize * 2;
-		}
-
-		char* newNames = malloc(newActionSize * MAX_ACTION_NAME_LEN);
-		if (newNames == NULL) {
-			logPrintf(LOG_ERROR, "addAction: malloc(): %s\n", strerror(errno));
-			return 1;
-		}
-		if (actions->names != NULL) {
-			memcpy(newNames, actions->names, oldActionsSize * MAX_ACTION_NAME_LEN);
-			free(actions->names);
-		}
-		actions->names = newNames;
-		actions->size = newActionSize;
-	}
-
-	snprintf(actions->names + (MAX_ACTION_NAME_LEN * actions->len), MAX_ACTION_NAME_LEN, "%s", newActionName);
-	actions->len++;
-
-	return 0;
-}
-
-static void freeActions(Actions *actions)
-{
-	if (actions->names != NULL) {
-		free(actions->names);
-	}
-	actions->names = NULL;
-	actions->len = actions->size = 0;
-}
-
-static char* getAction(Actions *actions, int index)
-{
-	return actions->names + (MAX_ACTION_NAME_LEN * index);
-}
-
-static int findAction(Actions *actions, char* actionNameToFound)
-{
-	for (int i=0; i<actions->len; i++) {
-		if (strncmp(actions->names + (MAX_ACTION_NAME_LEN * i), actionNameToFound, MAX_ACTION_NAME_LEN) == 0) {
-			return i;
-		}
-	}
-	return -1;
-}
-
-static Actions handledActions;
+// how this destination finds new action files, defined below
+static ActionFileSource sshSource;
 
 /*
  * copy-paste from https://api.libssh.org/stable/libssh_tutor_guided_tour.html
@@ -230,7 +168,7 @@ static sftp_session bucseSftpSession;
 // whether the server supports fsync@openssh.com
 static int fsyncSupported;
 // storage files written since the last action file, not fsync()ed yet
-static Actions unsyncedStorageFiles;
+static ActionNames unsyncedStorageFiles;
 
 // fsync()s an open file on the server, if the server can do it
 static int syncFile(sftp_file file)
@@ -269,7 +207,7 @@ static int syncStorageFiles()
 
 	for (int i = 0; i < unsyncedStorageFiles.len; i++) {
 		snprintf(storageFilePath, MAX_FILEPATH_LEN, "%s/%s", repositoryStoragePath,
-			getAction(&unsyncedStorageFiles, i));
+			getActionName(&unsyncedStorageFiles, i));
 		sftp_file file = sftp_open(bucseSftpSession, storageFilePath, O_RDONLY, 0);
 		if (file == NULL) {
 			logPrintf(LOG_ERROR, "syncStorageFiles: sftp_open(): %d\n",
@@ -289,7 +227,7 @@ out:
 	free(storageFilePath);
 	// also on an error: the action isn't written then, and the next one
 	// doesn't need these blocks
-	freeActions(&unsyncedStorageFiles);
+	freeActionNames(&unsyncedStorageFiles);
 	return result;
 }
 static void invalidDestination() {
@@ -532,8 +470,8 @@ void destSshShutdown()
 {
 	cleanupStrings();
 
-	freeActions(&handledActions);
-	freeActions(&unsyncedStorageFiles);
+	actionFilesShutdown(&sshSource);
+	freeActionNames(&unsyncedStorageFiles);
 
 	if (bucseSftpSession != NULL) {
 		sftp_free(bucseSftpSession);
@@ -634,7 +572,7 @@ int destSshPutStorageFile(const char* filename, char *buf, size_t size)
 	}
 
 	// fsync()ed by syncStorageFiles() before the action that uses it
-	if (addAction(&unsyncedStorageFiles, (char*)filename) != 0) {
+	if (addActionName(&unsyncedStorageFiles, filename) != 0) {
 		return 5;
 	}
 
@@ -720,11 +658,7 @@ int destSshAddActionFile(char* filename, char *buf, size_t size)
 		return 4;
 	}
 
-	// if it can't be remembered, the file is read again, and its actions
-	// are dropped as duplicates
-	if (addAction(&handledActions, filename) != 0) {
-		logPrintf(LOG_WARNING, "destSshAddActionFile: out of memory, action file %s will be read again\n", filename);
-	}
+	actionFilesMarkHandled(filename);
 	return 0;
 }
 
@@ -834,156 +768,366 @@ int destSshGetRepositoryFile(char *buf, size_t *size)
 	return 0;
 }
 
-int destSshSetCallbackActionAdded(ActionAddedCallback callback)
-{
-	cachedActionAddedCallback = callback;
-	return 0;
-}
-
-int destSshSetCallbackFlushActionsAdded(FlushActionsAddedCallback callback)
-{
-	cachedFlushActionsAddedCallback = callback;
-	return 0;
-}
-
 int destSshIsTickable()
 {
 	return 1;
 }
 
-int destSshTick()
+static int destSshListActionFiles(ActionNames* names)
 {
-	// list the actions directory every conf.checkInterval ticks
-	static int counter = 0;
-	if (--counter > 0) {
-		return 0;
-	}
-	counter = conf.checkInterval;
-
 	sftp_dir actionsDir = sftp_opendir(bucseSftpSession, repositoryActionsPath);
 	if (actionsDir == NULL) {
-		logPrintf(LOG_WARNING, "destSshTick: sftp_opendir(): %s\n",
+		logPrintf(LOG_WARNING, "destSshListActionFiles: sftp_opendir(): %s\n",
 			ssh_get_error(bucseSshSession));
-		return 0;
+		return 1;
 	}
 
-	Actions newActions;
-	memset(&newActions, 0, sizeof(Actions));
-	int flushNeeded = 0;
-
+	int result = 0;
 	for (;;) {
-		errno = 0;
 		sftp_attributes actionDir = sftp_readdir(bucseSftpSession, actionsDir);
 		if (actionDir == NULL) {
 			break;
 		}
-		if (actionDir->name && actionDir->name[0] == '.') {
-			sftp_attributes_free(actionDir);
-			continue;
+		if (actionDir->name && actionDir->name[0] != '.'
+			&& addActionName(names, actionDir->name) != 0) {
+			result = 2;
 		}
-
-		// TODO: consider optimizing by keeping handledActions sorted and searching with binary search
-		
-		// is the action not already handled?
-		if (findAction(&handledActions, actionDir->name) == -1
-			&& addAction(&newActions, actionDir->name) != 0) {
-			logPrintf(LOG_WARNING, "destSshTick: out of memory, action file %s will be read on a later listing\n", actionDir->name);
-		}
-
 		sftp_attributes_free(actionDir);
+		if (result != 0) {
+			break;
+		}
+	}
+	if (result == 0 && !sftp_dir_eof(actionsDir)) {
+		logPrintf(LOG_WARNING, "destSshListActionFiles: sftp_readdir(): %s\n",
+			ssh_get_error(bucseSshSession));
+		result = 3;
 	}
 	sftp_closedir(actionsDir);
 
-	logPrintf(LOG_DEBUG, "new actions count: %" PRId64 "\n", newActions.len);
+	return result;
+}
 
+static int destSshReadActionFile(const char* name, char** buf, size_t* size)
+{
 	char* actionFilePath = malloc(MAX_FILEPATH_LEN);
 	if (actionFilePath == NULL) {
-		logPrintf(LOG_ERROR, "destSshTick: malloc(): %s\n", strerror(errno));
+		logPrintf(LOG_ERROR, "destSshReadActionFile: malloc(): %s\n", strerror(errno));
+		return 2;
+	}
+	snprintf(actionFilePath, MAX_FILEPATH_LEN, "%s/%s", repositoryActionsPath, name);
 
+	sftp_file file = sftp_open(bucseSftpSession, actionFilePath, O_RDONLY, 0);
+	free(actionFilePath);
+	if (file == NULL) {
+		if (sftp_get_error(bucseSftpSession) == SSH_FX_NO_SUCH_FILE) {
+			return ACTION_FILE_MISSING;
+		}
+		logPrintf(LOG_ERROR, "destSshReadActionFile: sftp_open(): %s\n",
+			ssh_get_error(bucseSshSession));
+		return 3;
+	}
+
+	// get file size, handle errors if any
+	sftp_attributes attr = sftp_fstat(file);
+	if (attr == NULL) {
+		logPrintf(LOG_ERROR, "destSshReadActionFile: sftp_fstat(): %s\n",
+			ssh_get_error(bucseSshSession));
+		sftp_close(file);
+		return 4;
+	}
+	size_t actionFileSize = attr->size;
+	sftp_attributes_free(attr);
+
+	// at least 1 byte, so that an empty file doesn't look like a failure
+	char* actionFileBuf = malloc(actionFileSize > 0 ? actionFileSize : 1);
+	if (actionFileBuf == NULL) {
+		logPrintf(LOG_ERROR, "destSshReadActionFile: malloc(): %s\n", strerror(errno));
+		sftp_close(file);
+		return 5;
+	}
+
+	ssize_t bytesRead = sftp_read_multiple_calls(file, actionFileBuf, actionFileSize);
+	sftp_close(file);
+	if (bytesRead < 0) {
+		logPrintf(LOG_ERROR, "destSshReadActionFile: sftp_read(): %s\n",
+			ssh_get_error(bucseSshSession));
+		free(actionFileBuf);
+		return 6;
+	}
+
+	*buf = actionFileBuf;
+	*size = bytesRead;
+	return 0;
+}
+
+/*
+ * Watching the actions directory: inotifywait (inotify-tools) runs on the
+ * server, in an exec channel of the same ssh session, and prints a line
+ * "EVENTS NAME" for every file completed in actions/. This needs a Linux
+ * server with inotify-tools and a shell (not sftp-only).
+ *
+ * The command runs in the user's login shell, so it starts sh explicitly
+ * (the script has no '!', which csh would expand even in single quotes). It
+ * ends when the channel's stdin is closed (bucse-mount exits, or the
+ * connection is lost) or when inotifywait exits (e.g. not installed):
+ * either way "kill 0" kills the process group, which sshd made for the
+ * command, so inotifywait doesn't stay behind on the server, and the
+ * channel is closed, which pollWatch() sees.
+ */
+
+#define WATCH_START_TIMEOUT 5
+// delete_self and move_self: inotifywait doesn't report IGNORED when the
+// watched directory is removed, and keeps running without a watch
+#define WATCH_SCRIPT "{ inotifywait -m -e close_write -e moved_to -e delete_self -e move_self " \
+	"--format \"%e %f\" -- \"$1\"; kill 0; } & read x; kill 0"
+// one line of inotifywait's output: the events, a space and a file name
+#define WATCH_LINE_LEN (MAX_ACTION_NAME_LEN + 128)
+
+static ssh_channel watchChannel;
+static char watchLine[WATCH_LINE_LEN];
+static size_t watchLineLen;
+// the line being read is longer than watchLine
+static int watchLineTooLong;
+
+// Returns s in single quotes for a shell, in a new malloc()ed string.
+static char* shellQuote(const char* s)
+{
+	// each ' becomes '\'' (4 characters)
+	char* quoted = malloc(strlen(s) * 4 + 3);
+	if (quoted == NULL) {
+		logPrintf(LOG_ERROR, "shellQuote: malloc(): %s\n", strerror(errno));
+		return NULL;
+	}
+	char* q = quoted;
+	*q++ = '\'';
+	for (; *s; s++) {
+		if (*s == '\'') {
+			memcpy(q, "'\\''", 4);
+			q += 4;
+		} else {
+			*q++ = *s;
+		}
+	}
+	*q++ = '\'';
+	*q = 0;
+	return quoted;
+}
+
+// Logs what the server wrote to stderr, e.g. "inotifywait: not found", with
+// anything unprintable replaced (it's untrusted).
+static void logWatchStderr(char* buf, size_t len)
+{
+	if (len == 0) {
+		return;
+	}
+	for (size_t i = 0; i < len; i++) {
+		if (buf[i] == '\n') {
+			buf[i] = ' ';
+		} else if (buf[i] < 32 || buf[i] > 126) {
+			buf[i] = '?';
+		}
+	}
+	buf[len] = 0;
+	logPrintf(LOG_WARNING, "watching for new action files on the server: %s\n", buf);
+}
+
+static void destSshStopWatch()
+{
+	if (watchChannel != NULL) {
+		if (ssh_channel_is_open(watchChannel)) {
+			ssh_channel_send_eof(watchChannel);
+			ssh_channel_close(watchChannel);
+		}
+		ssh_channel_free(watchChannel);
+		watchChannel = NULL;
+	}
+	watchLineLen = 0;
+	watchLineTooLong = 0;
+}
+
+static int destSshStartWatch()
+{
+	char* quotedPath = shellQuote(repositoryActionsPath);
+	if (quotedPath == NULL) {
 		return 1;
 	}
+	size_t commandSize = strlen(WATCH_SCRIPT) + strlen(quotedPath) + 64;
+	char* command = malloc(commandSize);
+	if (command == NULL) {
+		logPrintf(LOG_ERROR, "destSshStartWatch: malloc(): %s\n", strerror(errno));
+		free(quotedPath);
+		return 2;
+	}
+	snprintf(command, commandSize, "exec sh -c '%s' sh %s", WATCH_SCRIPT, quotedPath);
+	free(quotedPath);
 
-	for (int i=0; i<newActions.len; i++) {
-		logPrintf(LOG_VERBOSE_DEBUG, "handle new action: %s\n", getAction(&newActions, i));
+	watchChannel = ssh_channel_new(bucseSshSession);
+	if (watchChannel == NULL) {
+		logPrintf(LOG_WARNING, "destSshStartWatch: ssh_channel_new(): %s\n",
+			ssh_get_error(bucseSshSession));
+		free(command);
+		return 3;
+	}
+	if (ssh_channel_open_session(watchChannel) != SSH_OK) {
+		logPrintf(LOG_WARNING, "destSshStartWatch: ssh_channel_open_session(): %s\n",
+			ssh_get_error(bucseSshSession));
+		free(command);
+		destSshStopWatch();
+		return 4;
+	}
+	int rc = ssh_channel_request_exec(watchChannel, command);
+	free(command);
+	if (rc != SSH_OK) {
+		logPrintf(LOG_WARNING, "destSshStartWatch: ssh_channel_request_exec(): %s\n",
+			ssh_get_error(bucseSshSession));
+		destSshStopWatch();
+		return 5;
+	}
 
-		snprintf(actionFilePath, MAX_FILEPATH_LEN, "%s/%s", repositoryActionsPath, getAction(&newActions, i));
-
-		sftp_file file = sftp_open(bucseSftpSession, actionFilePath, O_RDONLY, 0);
-		if (file == NULL) {
-			if (sftp_get_error(bucseSftpSession) == SSH_FX_NO_SUCH_FILE) {
-				// removed since the listing, e.g. packed into a tar
-				// file by bucse-archive
-				logPrintf(LOG_DEBUG, "action file %s removed, skipped\n", getAction(&newActions, i));
-			} else {
-				logPrintf(LOG_ERROR, "destSshTick: sftp_open(): %s\n",
-					ssh_get_error(bucseSshSession));
+	// inotifywait reports on stderr when the watch is set up; files
+	// completed before that are found by the first listing, which comes
+	// after this
+	char err[1024];
+	size_t errLen = 0;
+	time_t deadline = time(NULL) + WATCH_START_TIMEOUT;
+	for (;;) {
+		if (errLen == sizeof(err) - 1) {
+			// keep the end, where the message is
+			memmove(err, err + sizeof(err) / 2, errLen - sizeof(err) / 2);
+			errLen -= sizeof(err) / 2;
+		}
+		int n = ssh_channel_read_timeout(watchChannel, err + errLen,
+			sizeof(err) - 1 - errLen, 1, 1000);
+		if (n < 0 && n != SSH_AGAIN) {
+			logPrintf(LOG_WARNING, "destSshStartWatch: ssh_channel_read_timeout(): %s\n",
+				ssh_get_error(bucseSshSession));
+			break;
+		}
+		if (n > 0) {
+			errLen += n;
+			err[errLen] = 0;
+			if (strstr(err, "Watches established.") != NULL) {
+				return 0;
 			}
-			continue;
 		}
-
-		// get file size, handle errors if any
-		sftp_attributes attr = sftp_fstat(file);
-		if (attr == NULL) {
-			logPrintf(LOG_ERROR, "destSshTick: sftp_fstat(): %s\n",
-				ssh_get_error(bucseSshSession));
-			sftp_close(file);
-			continue;
+		if (ssh_channel_is_eof(watchChannel) || ssh_channel_is_closed(watchChannel)) {
+			break;
 		}
-		size_t actionFileSize = attr->size;
-		sftp_attributes_free(attr);
-
-		char* actionFileBuf = malloc(actionFileSize);
-		if (actionFileBuf == NULL) {
-			logPrintf(LOG_ERROR, "destSshTick: malloc(): %s\n", strerror(errno));
-			sftp_close(file);
-			continue;
+		if (time(NULL) >= deadline) {
+			logPrintf(LOG_WARNING, "destSshStartWatch: inotifywait didn't start in %d "
+				"seconds (an sftp-only server? -o no_watch skips trying)\n",
+				WATCH_START_TIMEOUT);
+			break;
 		}
+	}
 
-		ssize_t bytesRead = sftp_read_multiple_calls(file, actionFileBuf, actionFileSize);
-		sftp_close(file);
-		if (bytesRead < 0) {
-			logPrintf(LOG_ERROR, "destSshTick: sftp_read(): %s\n",
-				ssh_get_error(bucseSshSession));
-			free(actionFileBuf);
-			continue;
+	logWatchStderr(err, errLen);
+	destSshStopWatch();
+	return 6;
+}
+
+// Handles one line of inotifywait's output.
+static int handleWatchLine(ActionNames* names, char* line)
+{
+	char* name = strchr(line, ' ');
+	if (name == NULL) {
+		return WATCH_LIST;
+	}
+	*name++ = 0;
+
+	// the events, e.g. "CLOSE_WRITE,CLOSE", with commas around for strstr()
+	char events[WATCH_LINE_LEN + 2];
+	snprintf(events, sizeof(events), ",%s,", line);
+
+	if (strstr(events, ",IGNORED,") || strstr(events, ",UNMOUNT,")
+		|| strstr(events, ",DELETE_SELF,") || strstr(events, ",MOVE_SELF,")) {
+		logPrintf(LOG_WARNING, "handleWatchLine: %s was removed, moved or unmounted\n",
+			repositoryActionsPath);
+		return WATCH_FAILED;
+	}
+	if (!strstr(events, ",CLOSE_WRITE,") && !strstr(events, ",MOVED_TO,")) {
+		// e.g. Q_OVERFLOW: events were dropped
+		return WATCH_LIST;
+	}
+	if (strstr(events, ",ISDIR,") || name[0] == 0 || name[0] == '.') {
+		return WATCH_OK;
+	}
+	if (addActionName(names, name) != 0) {
+		return WATCH_LIST;
+	}
+	return WATCH_OK;
+}
+
+static int destSshPollWatch(ActionNames* names)
+{
+	int result = WATCH_OK;
+	char buf[4096];
+
+	for (;;) {
+		int n = ssh_channel_read_nonblocking(watchChannel, buf, sizeof(buf), 0);
+		if (n <= 0) {
+			if (n < 0 || ssh_channel_is_eof(watchChannel) || ssh_channel_is_closed(watchChannel)) {
+				logPrintf(LOG_WARNING, "destSshPollWatch: inotifywait on the server exited\n");
+				return WATCH_FAILED;
+			}
+			break;
 		}
-
-		if (cachedActionAddedCallback) {
-			// marked as handled only if accepted; a rejected file (e.g. not
-			// completely uploaded yet) is read again on the next tick
-			if (cachedActionAddedCallback(getAction(&newActions, i), actionFileBuf, bytesRead) == 0) {
-				// if it can't be remembered, the file is read again,
-				// and its actions are dropped as duplicates
-				if (addAction(&handledActions, getAction(&newActions, i)) != 0) {
-					logPrintf(LOG_WARNING, "action file %s: out of memory, it will be read again\n", getAction(&newActions, i));
+		for (int i = 0; i < n; i++) {
+			if (buf[i] != '\n') {
+				if (watchLineLen < sizeof(watchLine) - 1) {
+					watchLine[watchLineLen++] = buf[i];
+				} else {
+					watchLineTooLong = 1;
 				}
-			} else {
-				logPrintf(LOG_WARNING, "action file %s rejected, it will be read again\n", getAction(&newActions, i));
+				continue;
 			}
-			flushNeeded = 1;
-		} else {
-			logPrintf(LOG_ERROR, "destSshTick: no action added callback\n");
+			int res;
+			if (watchLineTooLong) {
+				res = WATCH_LIST;
+			} else {
+				watchLine[watchLineLen] = 0;
+				res = handleWatchLine(names, watchLine);
+			}
+			watchLineLen = 0;
+			watchLineTooLong = 0;
+			if (res == WATCH_FAILED) {
+				return WATCH_FAILED;
+			}
+			if (res == WATCH_LIST) {
+				result = WATCH_LIST;
+			}
 		}
-		free(actionFileBuf);
 	}
-	free(actionFilePath);
-	
-	freeActions(&newActions);
 
-	if (flushNeeded) {
-		if (cachedFlushActionsAddedCallback) {
-			cachedFlushActionsAddedCallback();
-		} else {
-			logPrintf(LOG_ERROR, "destSshTick: no flush actions added callback\n");
+	// stderr isn't expected after the start; read it so that it can't fill
+	// the channel's window
+	for (;;) {
+		int n = ssh_channel_read_nonblocking(watchChannel, buf, sizeof(buf) - 1, 1);
+		if (n <= 0) {
+			break;
 		}
+		logWatchStderr(buf, n);
 	}
 
-	return 0;
+	return result;
+}
+
+static ActionFileSource sshSource = {
+	.listActionFiles = destSshListActionFiles,
+	.readActionFile = destSshReadActionFile,
+	.startWatch = destSshStartWatch,
+	.pollWatch = destSshPollWatch,
+	.stopWatch = destSshStopWatch,
+};
+
+int destSshTick()
+{
+	return actionFilesTick(&sshSource);
 }
 
 int destSshPostInit()
 {
-	return destSshTick();
+	return actionFilesPostInit(&sshSource);
 }
 
 Destination destinationSsh = {
@@ -998,8 +1142,8 @@ Destination destinationSsh = {
 	.getRepositoryJsonFile = destSshGetRepositoryJsonFile,
 	.putRepositoryFile = destSshPutRepositoryFile,
 	.getRepositoryFile = destSshGetRepositoryFile,
-	.setCallbackActionAdded = destSshSetCallbackActionAdded,
-	.setCallbackFlushActionsAdded = destSshSetCallbackFlushActionsAdded,
+	.setCallbackActionAdded = actionFilesSetCallbackActionAdded,
+	.setCallbackFlushActionsAdded = actionFilesSetCallbackFlushActionsAdded,
 	.isTickable = destSshIsTickable,
 	.tick = destSshTick,
 };

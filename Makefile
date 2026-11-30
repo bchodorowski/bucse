@@ -6,6 +6,7 @@ all: bucse-mount bucse-init
 
 bucse-mount: bucse-mount.o \
 	destinations/dest.o \
+	destinations/actionFiles.o \
 	destinations/dest_local.o \
 	destinations/dest_ssh.o \
 	encryption/encr.o \
@@ -38,6 +39,7 @@ bucse-mount: bucse-mount.o \
 	operations/init.o
 	$(CC) -o bucse-mount $(CFLAGS) bucse-mount.o \
 		destinations/dest.o \
+		destinations/actionFiles.o \
 		destinations/dest_local.o \
 		destinations/dest_ssh.o \
 		encryption/encr.o \
@@ -105,16 +107,25 @@ destinations/dest.o: destinations/dest.c \
 	destinations/dest.h
 	$(CC) -c destinations/dest.c -o destinations/dest.o $(CFLAGS)
 
+destinations/actionFiles.o: destinations/actionFiles.c \
+	log.h \
+	conf.h \
+	destinations/dest.h \
+	destinations/actionFiles.h
+	$(CC) -c destinations/actionFiles.c -o destinations/actionFiles.o $(CFLAGS)
+
 destinations/dest_local.o: destinations/dest_local.c \
 	log.h \
 	conf.h \
-	destinations/dest.h
+	destinations/dest.h \
+	destinations/actionFiles.h
 	$(CC) -c destinations/dest_local.c -o destinations/dest_local.o $(CFLAGS)
 
 destinations/dest_ssh.o: destinations/dest_ssh.c \
 	log.h \
 	conf.h \
-	destinations/dest.h
+	destinations/dest.h \
+	destinations/actionFiles.h
 	$(CC) -c destinations/dest_ssh.c -o destinations/dest_ssh.o $(CFLAGS)
 
 encryption/encr.o: encryption/encr.c \
@@ -368,6 +379,7 @@ bucse-init: bucse-init.o \
 	log.o \
 	time.o \
 	destinations/dest.o \
+	destinations/actionFiles.o \
 	destinations/dest_local.o \
 	destinations/dest_ssh.o \
 	encryption/encr.o \
@@ -379,6 +391,7 @@ bucse-init: bucse-init.o \
 		log.o \
 		time.o \
 		destinations/dest.o \
+		destinations/actionFiles.o \
 		destinations/dest_local.o \
 		destinations/dest_ssh.o \
 		encryption/encr.o \
@@ -398,6 +411,7 @@ bucse-init.o: bucse-init.c \
 clean:
 	-rm -f bucse-mount bucse-mount.o \
 		destinations/dest.o \
+		destinations/actionFiles.o \
 		destinations/dest_local.o \
 		destinations/dest_ssh.o \
 		encryption/encr.o \

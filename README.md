@@ -16,6 +16,15 @@ sudo apt install build-essential pkg-config libfuse3-dev libjson-c-dev libssh-de
 make
 ```
 
+## ssh server (optional)
+A repository on an ssh server works with sftp alone. If the server can also
+run commands, install inotify-tools there, so that `bucse-mount` learns about
+other clients' changes as they happen instead of by listing the repository
+every few seconds:
+```
+sudo apt install inotify-tools
+```
+
 # Development
 - [CONTRIBUTING.md](CONTRIBUTING.md) -- how to build, test and contribute
 - [docs/design.md](docs/design.md) -- core concepts, repository layout and

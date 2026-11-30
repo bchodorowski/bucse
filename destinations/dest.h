@@ -12,6 +12,8 @@
  * - A directory accessed via ssh (sftp).
  *   implemented in: destinations/dest_ssh.c,
  *   repository prefix: ssh://
+ *
+ * How new action files are found is shared, see actionFiles.h.
  */
 
 #define MAX_FILEPATH_LEN 1024
@@ -40,10 +42,8 @@ typedef struct {
 	int (*setCallbackActionAdded)(ActionAddedCallback callback);
 	int (*setCallbackFlushActionsAdded)(FlushActionsAddedCallback callback);
 	int (*isTickable)();
-	// Called about once a second. Each destination decides how it looks for
-	// new action files (e.g. listing the actions directory, or waiting for
-	// notifications). A full listing must still be made at least every
-	// conf.checkInterval seconds.
+	// Called about once a second, to find new action files (see
+	// actionFiles.h).
 	int (*tick)();
 } Destination;
 

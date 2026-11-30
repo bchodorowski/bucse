@@ -176,6 +176,10 @@ static struct fuse_opt bucse_opts[] = {
 	BUCSE_OPT("--read_only", readOnly, 1),
 	BUCSE_OPT("check_interval=%d", checkInterval, 0),
 	BUCSE_OPT("-i %d", checkInterval, 0),
+	BUCSE_OPT("full_check_interval=%d", fullCheckInterval, 0),
+	BUCSE_OPT("-I %d", fullCheckInterval, 0),
+	BUCSE_OPT("no_watch", noWatch, 1),
+	BUCSE_OPT("-W", noWatch, 1),
 
 	FUSE_OPT_KEY("-V",             KEY_VERSION),
 	FUSE_OPT_KEY("--version",      KEY_VERSION),
@@ -219,10 +223,21 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"    --read_only            same as '-oro'\n"
 				"    -o check_interval=INTEGER\n"
 				"                           how often to list the repository's action\n"
-				"                           files to find new ones, in seconds (default: 10);\n"
-				"                           a destination may also learn about new files\n"
-				"                           in between in its own way\n"
-				"    -i INTEGER             same as '-ocheck_interval=INTEGER'\n");
+				"                           files to find new ones, in seconds, when they\n"
+				"                           aren't watched (default: 10); also how often\n"
+				"                           files that couldn't be read are read again\n"
+				"    -i INTEGER             same as '-ocheck_interval=INTEGER'\n"
+				"    -o full_check_interval=INTEGER\n"
+				"                           how often to list them when they are watched\n"
+				"                           (inotify; for ssh, inotifywait on the server),\n"
+				"                           in case the watch missed something, in seconds\n"
+				"                           (default: 300)\n"
+				"    -I INTEGER             same as '-ofull_check_interval=INTEGER'\n"
+				"    -o no_watch            don't watch for new action files, only list\n"
+				"                           them every check_interval seconds (e.g. when\n"
+				"                           other clients write to the repository over a\n"
+				"                           network filesystem, which inotify doesn't see)\n"
+				"    -W                     same as '-ono_watch'\n");
 		exit(0);
 
 	case KEY_VERSION:
@@ -581,6 +596,13 @@ int main(int argc, char** argv)
 	}
 	if (conf.checkInterval < 1) {
 		logPrintf(LOG_ERROR, "check interval must be at least 1 second\n");
+		recursivelyFreeFilesystem(root);
+		fuse_opt_free_args(&args);
+		confCleanup();
+		return 2;
+	}
+	if (conf.fullCheckInterval < 1) {
+		logPrintf(LOG_ERROR, "full check interval must be at least 1 second\n");
 		recursivelyFreeFilesystem(root);
 		fuse_opt_free_args(&args);
 		confCleanup();

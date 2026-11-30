@@ -8,6 +8,8 @@ struct bucse_config {
 	char *repositoryRealPath;
 	int readOnly;
 	int checkInterval;
+	int fullCheckInterval;
+	int noWatch;
 };
 
 extern struct bucse_config conf;

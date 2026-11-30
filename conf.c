@@ -11,6 +11,8 @@ void confInit()
 	conf.verbose = 2;
 	conf.readOnly = 0;
 	conf.checkInterval = 10;
+	conf.fullCheckInterval = 300;
+	conf.noWatch = 0;
 }
 
 void confCleanup()

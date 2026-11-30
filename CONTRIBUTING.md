@@ -17,12 +17,16 @@ explains the core concepts and the invariants that every change must keep.
   output (kept in `tests/tmp/` too). A run can be stopped with Ctrl+C (or SIGTERM):
   the running test is unmounted and its directories and repository removed.
   Test requirements: python3, valgrind, openssl (the command, to encrypt test
-  action files for `aes`).
+  action files for `aes`). For the ssh destination, the host should have
+  inotify-tools (`sudo apt install inotify-tools`): without it, test43 tests
+  only the fallback to listing.
 - Keep the regular tests quick and light: the whole `allTests.sh` run should
   take minutes on a low-end machine, also under valgrind. Wait for bucse-mount
   with `waitForFiles()` / `waitForActionsHandled()` from `bucseTests.py`, not
-  with fixed sleeps. The tests mount with `-i 1`, so bucse-mount checks for
-  new action files every second instead of every 10 seconds; still, write
+  with fixed sleeps. The tests mount with `-i 1`, so without a watch (e.g.
+  ssh to a server without inotifywait) bucse-mount lists new action files
+  every second instead of every 10 seconds, and rejected files are read again
+  every second; still, write
   everything a test step needs first and wait once, not after every file.
 - A test that needs local changes to stay unflushed while a file is open
   must keep it open with `bucseTests.FileHolder`, not `os.open()`: FUSE
