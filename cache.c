@@ -12,7 +12,7 @@
 typedef struct _BlockslistItem {
 	struct _BlockslistItem *prev;
 	struct _BlockslistItem *next;
-	const char* key;
+	const char* key; // owned by the Block
 } BlockslistItem;
 
 typedef struct {
@@ -21,7 +21,7 @@ typedef struct {
 } Blockslist;
 
 typedef struct {
-	const char* key;
+	char* key;
 	size_t size;
 	char* data;
 	BlockslistItem *blockslistItem;
@@ -128,11 +128,18 @@ int cachePut(const char* block, char* data, size_t size)
 		return 2;
 	}
 
-	newItem->key = block;
+	newItem->key = strdup(block);
+	if (!newItem->key) {
+		logPrintf(LOG_ERROR, "cachePut: strdup(): %s\n", strerror(errno));
+		free(newItem);
+		free(newBlockslistItem);
+		return 2;
+	}
 	newItem->size = size;
 	newItem->data = data;
 	if (addToDynArray(&hashTableBuckets[index], newItem) != 0) {
 		logPrintf(LOG_ERROR, "cachePut: addToDynArray failed\n");
+		free(newItem->key);
 		free(newItem);
 		free(newBlockslistItem);
 		return 3;
@@ -141,7 +148,7 @@ int cachePut(const char* block, char* data, size_t size)
 	// add item to the front blockslist
 	newBlockslistItem->prev = NULL;
 	newBlockslistItem->next = blockslist.first;
-	newBlockslistItem->key = block;
+	newBlockslistItem->key = newItem->key;
 	blockslist.first = newBlockslistItem;
 	if (blockslist.first->next) {
 		blockslist.first->next->prev = blockslist.first;
@@ -177,17 +184,15 @@ int cachePut(const char* block, char* data, size_t size)
 		}
 		blockslistCount --;
 		blockslistBytes -= foundItemToDelete->size;
+		logPrintf(LOG_VERBOSE_DEBUG, "cachePut: cache item removed: %s\n", foundItemToDelete->key);
 		free(foundItemToDelete->data);
 		removeFromDynArrayUnorderedByIndex(&hashTableBuckets[indexToDelete], foundItemToDeleteIndex);
-		free(foundItemToDelete);
 
 		BlockslistItem* toDelete = blockslist.last;
 		blockslist.last = blockslist.last->prev;
-		if (toDelete)
-		{
-			logPrintf(LOG_VERBOSE_DEBUG, "cachePut: cache item removed: %s\n", toDelete->key);
-			free(toDelete);
-		}
+		free(toDelete);
+		free(foundItemToDelete->key);
+		free(foundItemToDelete);
 		if (blockslist.last)
 			blockslist.last->next = NULL;
 	}
@@ -202,6 +207,7 @@ void cacheCleanup()
 		for (int i=0; i<hashTableBuckets[index].len; i++) {
 			Block* item = (Block*)hashTableBuckets[index].objects[i];
 			free(item->data);
+			free(item->key);
 			free(item);
 		}
 		freeDynArray(&hashTableBuckets[index]);

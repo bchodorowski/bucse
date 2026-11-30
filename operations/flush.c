@@ -259,14 +259,11 @@ int flushFile(FilesystemFile* file)
 				// It can't be longer than bufSize, so expectedReadSize
 				// bytes fit.
 				size_t maxBlockSize = file->blockSize < bufSize ? file->blockSize : bufSize;
-				const char* blockData;
-				size_t blockDataSize;
 				if (decryptBlock(block, maxBlockSize, expectedReadSize,
-					&blockData, &blockDataSize) != 0) {
+					0, bufPtr) != 0) {
 					ioerror = 1;
 					break;
 				}
-				memcpy(bufPtr, blockData, expectedReadSize);
 				bufPtr += expectedReadSize;
 				bufSize -= expectedReadSize;
 				toRead -= expectedReadSize;
@@ -286,16 +283,13 @@ int flushFile(FilesystemFile* file)
 			
 			// Versions before 2026-11 did not rewrite the last block
 			// when truncating, so it may be longer than expected. Accept
-			// it and zero everything after the file's end, which must
-			// read as zeroes if the file gets extended.
-			const char* blockData;
-			size_t blockDataSize;
+			// it, but copy only up to the file's end: the rest must read
+			// as zeroes if the file gets extended.
 			if (decryptBlock(block, maxDecryptedBlockSize, expectedReadSize,
-				&blockData, &blockDataSize) != 0) {
+				0, decryptedBlockBuf) != 0) {
 				ioerror = 1;
 				break;
 			}
-			memcpy(decryptedBlockBuf, blockData, blockDataSize);
 		}
 
 		// zero everything past the kept data (validSize): the rest of a

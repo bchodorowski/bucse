@@ -18,7 +18,8 @@
 #include "read.h"
 
 typedef struct {
-	const char* block;
+	// a copy: file->content may change once bucseMutex is released
+	char block[MAX_STORAGE_NAME_LEN];
 	off_t offset;
 	size_t len;
 } BlockOffsetLen;
@@ -45,7 +46,9 @@ static int determineBlocksToRead(DynArray *blocksToRead, off_t offset, size_t si
 			logPrintf(LOG_ERROR, "determineBlocksToRead: malloc(): %s\n", strerror(errno));
 			return 1;
 		}
-		block->block = file->content + MAX_STORAGE_NAME_LEN * blockIndex;
+		memcpy(block->block, file->content + MAX_STORAGE_NAME_LEN * blockIndex,
+			MAX_STORAGE_NAME_LEN);
+		block->block[MAX_STORAGE_NAME_LEN - 1] = 0;
 		block->offset = blockOffset;
 		block->len = blockLen;
 		if (addToDynArray(blocksToRead, block) != 0) {
@@ -60,51 +63,58 @@ static int determineBlocksToRead(DynArray *blocksToRead, off_t offset, size_t si
 	return 0;
 }
 
-static int bucse_read(const char *path, char *buf, size_t size, off_t offset,
-		struct fuse_file_info *fi)
+static void freeBlocksToRead(DynArray *blocksToRead)
 {
-	(void) fi;
+	for (int i=0; i<blocksToRead->len; i++) {
+		free(blocksToRead->objects[i]);
+	}
+	freeDynArray(blocksToRead);
+}
 
-	logPrintf(LOG_DEBUG, "read %s, size: %zu, offset: %jd\n", path, size, (intmax_t)offset);
-
+// finds the file at path; returns 0 or a negative errno
+static int lookupFile(const char *path, FilesystemFile **file)
+{
 	if (path == NULL) {
 		return -EIO;
 	}
-
-	FilesystemFile *file = NULL;
-
 	if (strcmp(path, "/") == 0) {
 		return -EACCES;
-	} else if (path[0] == '/') {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		const char *fileName = path_split(path+1, &pathArray);
-		if (fileName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_read: path_split() failed\n");
-			return -ENOMEM;
-		}
-		//path_debugPrint(&pathArray);
-
-		FilesystemDir *containingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (containingDir == NULL) {
-			logPrintf(LOG_ERROR, "bucse_read: path not found when reading file %s\n", path);
-			return -ENOENT;
-		}
-
-		file = findFile(containingDir, fileName);
-		if (file == NULL) {
-			FilesystemDir* dir = findDir(containingDir, fileName);
-			if (dir) {
-				return -EACCES;
-			} else {
-				return -ENOENT;
-			}
-		}
-		// continue working with the file below
-	} else {
+	}
+	if (path[0] != '/') {
 		return -ENOENT;
+	}
+
+	DynArray pathArray;
+	memset(&pathArray, 0, sizeof(DynArray));
+	const char *fileName = path_split(path+1, &pathArray);
+	if (fileName == NULL) {
+		logPrintf(LOG_ERROR, "bucse_read: path_split() failed\n");
+		return -ENOMEM;
+	}
+
+	FilesystemDir *containingDir = findContainingDir(&pathArray);
+	path_free(&pathArray);
+
+	if (containingDir == NULL) {
+		logPrintf(LOG_ERROR, "bucse_read: path not found when reading file %s\n", path);
+		return -ENOENT;
+	}
+
+	*file = findFile(containingDir, fileName);
+	if (*file == NULL) {
+		return findDir(containingDir, fileName) ? -EACCES : -ENOENT;
+	}
+	return 0;
+}
+
+// with bucseMutex held: finds the blocks to read (and their block size)
+static int prepareRead(const char *path, size_t size, off_t offset,
+	DynArray *blocksToRead, int *blockSize)
+{
+	FilesystemFile *file = NULL;
+	int res = lookupFile(path, &file);
+	if (res != 0) {
+		return res;
 	}
 
 	if (file->dirtyFlags != DirtyFlagNotDirty) {
@@ -113,16 +123,33 @@ static int bucse_read(const char *path, char *buf, size_t size, off_t offset,
 		}
 	}
 
-	// determine which blocks should be read
+	if (determineBlocksToRead(blocksToRead, offset, size, file) != 0) {
+		logPrintf(LOG_ERROR, "bucse_read: determineBlocksToRead failed\n");
+		return -ENOMEM;
+	}
+	*blockSize = file->blockSize;
+	return 0;
+}
+
+// The blocks are fetched without bucseMutex, so that a slow read doesn't
+// block other operations.
+int bucse_read_guarded(const char *path, char *buf, size_t size, off_t offset,
+		struct fuse_file_info *fi)
+{
+	(void) fi;
+
+	logPrintf(LOG_DEBUG, "read %s, size: %zu, offset: %jd\n", path, size, (intmax_t)offset);
+
 	DynArray blocksToRead;
 	memset(&blocksToRead, 0, sizeof(DynArray));
-	if (determineBlocksToRead(&blocksToRead, offset, size, file) != 0) {
-		logPrintf(LOG_ERROR, "bucse_read: determineBlocksToRead failed\n");
-		for (int i=0; i<blocksToRead.len; i++) {
-			free(blocksToRead.objects[i]);
-		}
-		freeDynArray(&blocksToRead);
-		return -ENOMEM;
+	int blockSize = 0;
+
+	pthread_mutex_lock(&bucseMutex);
+	int res = prepareRead(path, size, offset, &blocksToRead, &blockSize);
+	pthread_mutex_unlock(&bucseMutex);
+	if (res != 0) {
+		freeBlocksToRead(&blocksToRead);
+		return res;
 	}
 
 	// only the requested bytes are copied from the (cached) block: FUSE
@@ -131,39 +158,27 @@ static int bucse_read(const char *path, char *buf, size_t size, off_t offset,
 	int ioerror = 0;
 	for (int i=0; i<blocksToRead.len; i++) {
 		BlockOffsetLen* block = blocksToRead.objects[i];
-		const char* blockData;
-		size_t blockDataSize;
-
-		if (decryptBlock(block->block, file->blockSize,
-			block->offset + block->len,
-			&blockData, &blockDataSize) != 0) {
+		if (decryptBlock(block->block, blockSize,
+			block->offset + block->len, block->offset,
+			buf + copiedBytes) != 0) {
 			ioerror = 1;
 			break;
 		}
-
-		memcpy(buf + copiedBytes, blockData + block->offset, block->len);
 		copiedBytes += block->len;
 	}
-
-	for (int i=0; i<blocksToRead.len; i++) {
-		free(blocksToRead.objects[i]);
-	}
-	freeDynArray(&blocksToRead);
+	freeBlocksToRead(&blocksToRead);
 
 	if (ioerror) {
 		return -EIO;
 	}
 
-	file->atime = getCurrentTimeNs();
+	// the file may have been removed or replaced meanwhile
+	pthread_mutex_lock(&bucseMutex);
+	FilesystemFile *file = NULL;
+	if (lookupFile(path, &file) == 0) {
+		file->atime = getCurrentTimeNs();
+	}
+	pthread_mutex_unlock(&bucseMutex);
+
 	return copiedBytes;
 }
-
-int bucse_read_guarded(const char *path, char *buf, size_t size, off_t offset,
-		struct fuse_file_info *fi)
-{
-	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_read(path, buf, size, offset, fi);
-	pthread_mutex_unlock(&bucseMutex);
-	return result;
-}
-

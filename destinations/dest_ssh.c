@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <time.h>
+#include <pthread.h>
 
 #include <json.h>
 
@@ -1120,12 +1121,53 @@ static int destSshPollWatch(ActionNames* names)
 	return result;
 }
 
+// a libssh session must not be used by two threads at once: the functions
+// in the tables below hold sshMutex, the ones they call don't take it again
+static pthread_mutex_t sshMutex = PTHREAD_MUTEX_INITIALIZER;
+
+#define LOCKED(call) \
+	pthread_mutex_lock(&sshMutex); \
+	int result = call; \
+	pthread_mutex_unlock(&sshMutex); \
+	return result;
+
+static int lockedListActionFiles(ActionNames* names)
+	{ LOCKED(destSshListActionFiles(names)) }
+static int lockedReadActionFile(const char* name, char** buf, size_t* size)
+	{ LOCKED(destSshReadActionFile(name, buf, size)) }
+static int lockedStartWatch()
+	{ LOCKED(destSshStartWatch()) }
+static int lockedPollWatch(ActionNames* names)
+	{ LOCKED(destSshPollWatch(names)) }
+static void lockedStopWatch()
+{
+	pthread_mutex_lock(&sshMutex);
+	destSshStopWatch();
+	pthread_mutex_unlock(&sshMutex);
+}
+static int lockedCreateDirs()
+	{ LOCKED(destSshCreateDirs()) }
+static int lockedPutStorageFile(const char* filename, char *buf, size_t size)
+	{ LOCKED(destSshPutStorageFile(filename, buf, size)) }
+static int lockedGetStorageFile(const char* filename, char *buf, size_t *size)
+	{ LOCKED(destSshGetStorageFile(filename, buf, size)) }
+static int lockedAddActionFile(char* filename, char *buf, size_t size)
+	{ LOCKED(destSshAddActionFile(filename, buf, size)) }
+static int lockedPutRepositoryJsonFile(char *buf, size_t size)
+	{ LOCKED(destSshPutRepositoryJsonFile(buf, size)) }
+static int lockedGetRepositoryJsonFile(char *buf, size_t *size)
+	{ LOCKED(destSshGetRepositoryJsonFile(buf, size)) }
+static int lockedPutRepositoryFile(char *buf, size_t size)
+	{ LOCKED(destSshPutRepositoryFile(buf, size)) }
+static int lockedGetRepositoryFile(char *buf, size_t *size)
+	{ LOCKED(destSshGetRepositoryFile(buf, size)) }
+
 static ActionFileSource sshSource = {
-	.listActionFiles = destSshListActionFiles,
-	.readActionFile = destSshReadActionFile,
-	.startWatch = destSshStartWatch,
-	.pollWatch = destSshPollWatch,
-	.stopWatch = destSshStopWatch,
+	.listActionFiles = lockedListActionFiles,
+	.readActionFile = lockedReadActionFile,
+	.startWatch = lockedStartWatch,
+	.pollWatch = lockedPollWatch,
+	.stopWatch = lockedStopWatch,
 };
 
 int destSshTick()
@@ -1142,14 +1184,14 @@ Destination destinationSsh = {
 	.init = destSshInit,
 	.postInit = destSshPostInit,
 	.shutdown = destSshShutdown,
-	.createDirs = destSshCreateDirs,
-	.putStorageFile = destSshPutStorageFile,
-	.getStorageFile = destSshGetStorageFile,
-	.addActionFile = destSshAddActionFile,
-	.putRepositoryJsonFile = destSshPutRepositoryJsonFile,
-	.getRepositoryJsonFile = destSshGetRepositoryJsonFile,
-	.putRepositoryFile = destSshPutRepositoryFile,
-	.getRepositoryFile = destSshGetRepositoryFile,
+	.createDirs = lockedCreateDirs,
+	.putStorageFile = lockedPutStorageFile,
+	.getStorageFile = lockedGetStorageFile,
+	.addActionFile = lockedAddActionFile,
+	.putRepositoryJsonFile = lockedPutRepositoryJsonFile,
+	.getRepositoryJsonFile = lockedGetRepositoryJsonFile,
+	.putRepositoryFile = lockedPutRepositoryFile,
+	.getRepositoryFile = lockedGetRepositoryFile,
 	.setCallbackActionAdded = actionFilesSetCallbackActionAdded,
 	.setCallbackFlushActionsAdded = actionFilesSetCallbackFlushActionsAdded,
 	.isTickable = destSshIsTickable,

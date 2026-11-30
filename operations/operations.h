@@ -12,12 +12,12 @@ int encryptAndAddActionFiles(Action** newActions, size_t count);
 // topmost first. Call it before writing an action for anything inside dir.
 int recreatePendingDirs(FilesystemDir* dir);
 
-// Gets a decrypted block: from the cache, or from the destination (it is
-// then decrypted and put to the cache). A block longer than maxBlockSize or
-// shorter than expectedReadSize bytes is rejected: a valid block is never
-// longer than the file's block size, and it holds the file's data up to the
-// file's size. On success *data points to the block's data, *dataSize is its
-// size. The data is owned by the cache: it stays valid only until the next
-// decryptBlock() or cache call, so copy what is needed right away.
+// Copies bytes [offset, expectedReadSize) of a decrypted block to dst. The
+// block comes from the cache, or from the destination (then it is cached);
+// concurrent calls for the same block fetch it once. A block longer than
+// maxBlockSize or shorter than expectedReadSize bytes is rejected: a valid
+// block is never longer than the file's block size, and it holds the file's
+// data up to the file's size. Thread-safe; call it without bucseMutex when
+// possible, since it may wait for the network.
 int decryptBlock(const char* block, size_t maxBlockSize, size_t expectedReadSize,
-	const char** data, size_t* dataSize);
+	size_t offset, char* dst);

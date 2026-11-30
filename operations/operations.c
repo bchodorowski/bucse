@@ -121,79 +121,142 @@ int recreatePendingDirs(FilesystemDir* dir)
 	return 0;
 }
 
-int decryptBlock(const char* block, size_t maxBlockSize, size_t expectedReadSize,
-	const char** data, size_t* dataSize)
+// guards the cache and loadingBlocks
+static pthread_mutex_t blockMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t blockLoaded = PTHREAD_COND_INITIALIZER;
+// blocks being fetched, so that a block is fetched only once at a time
+static DynArray loadingBlocks;
+
+static int findLoadingBlock(const char* block)
 {
-	const char* cachedData;
-	size_t cachedSize;
-	if (cacheGet(block, &cachedData, &cachedSize) != 0) {
-		size_t encryptedBufSize = getMaxEncryptedBlockSize(maxBlockSize);
-		char* encryptedBuf = malloc(encryptedBufSize);
-		if (encryptedBuf == NULL) {
-			logPrintf(LOG_ERROR, "decryptBlock: malloc(): %s\n", strerror(errno));
-			return 6;
+	for (int i = 0; i < loadingBlocks.len; i++) {
+		if (strcmp(loadingBlocks.objects[i], block) == 0) {
+			return i;
 		}
-		int res = destination->getStorageFile(block, encryptedBuf, &encryptedBufSize);
-		if (res != 0) {
-			logPrintf(LOG_ERROR, "decryptBlock: getStorageFile failed for %s: %d\n",
-					block, res);
-			free(encryptedBuf);
-			return 1;
-		}
+	}
+	return -1;
+}
 
-		size_t decryptedBufSize = maxBlockSize + DECRYPTED_BUFFER_MARGIN;
-		char* decryptedBuf = malloc(decryptedBufSize);
-		if (decryptedBuf == NULL) {
-			logPrintf(LOG_ERROR, "decryptBlock: malloc(): %s\n", strerror(errno));
-			free(encryptedBuf);
-			return 6;
-		}
-		res = encryption->decrypt(encryptedBuf, encryptedBufSize,
-				decryptedBuf, &decryptedBufSize,
-				conf.passphrase);
+// fetches a block from the destination and decrypts it; runs without locks
+static int fetchBlock(const char* block, size_t maxBlockSize,
+	char** data, size_t* dataSize)
+{
+	size_t encryptedBufSize = getMaxEncryptedBlockSize(maxBlockSize);
+	char* encryptedBuf = malloc(encryptedBufSize);
+	if (encryptedBuf == NULL) {
+		logPrintf(LOG_ERROR, "decryptBlock: malloc(): %s\n", strerror(errno));
+		return 6;
+	}
+	int res = destination->getStorageFile(block, encryptedBuf, &encryptedBufSize);
+	if (res != 0) {
+		logPrintf(LOG_ERROR, "decryptBlock: getStorageFile failed for %s: %d\n",
+				block, res);
 		free(encryptedBuf);
-		if (res != 0) {
-			logPrintf(LOG_ERROR, "decryptBlock: decrypt failed: %d\n", res);
-			free(decryptedBuf);
-			return 2;
-		}
-
-		if (decryptedBufSize > maxBlockSize) {
-			logPrintf(LOG_ERROR, "decryptBlock: decrypted block too large: %zu, at most %zu expected\n",
-					decryptedBufSize, maxBlockSize);
-			free(decryptedBuf);
-			return 5;
-		}
-
-		// the cache takes the buffer: give back what the margin and
-		// a shorter (last) block don't use
-		char* shrunk = realloc(decryptedBuf, decryptedBufSize > 0 ? decryptedBufSize : 1);
-		if (shrunk != NULL) {
-			decryptedBuf = shrunk;
-		}
-		if (cachePut(block, decryptedBuf, decryptedBufSize) != 0) {
-			logPrintf(LOG_ERROR, "decryptBlock: cachePut failed\n");
-			free(decryptedBuf);
-			return 7;
-		}
-		cachedData = decryptedBuf;
-		cachedSize = decryptedBufSize;
+		return 1;
 	}
 
-	// checked on every call, not only when the block is fetched: a cached
-	// block may be needed by a call that expects more of it, or allows less
-	if (cachedSize > maxBlockSize) {
+	size_t decryptedBufSize = maxBlockSize + DECRYPTED_BUFFER_MARGIN;
+	char* decryptedBuf = malloc(decryptedBufSize);
+	if (decryptedBuf == NULL) {
+		logPrintf(LOG_ERROR, "decryptBlock: malloc(): %s\n", strerror(errno));
+		free(encryptedBuf);
+		return 6;
+	}
+	res = encryption->decrypt(encryptedBuf, encryptedBufSize,
+			decryptedBuf, &decryptedBufSize,
+			conf.passphrase);
+	free(encryptedBuf);
+	if (res != 0) {
+		logPrintf(LOG_ERROR, "decryptBlock: decrypt failed: %d\n", res);
+		free(decryptedBuf);
+		return 2;
+	}
+
+	if (decryptedBufSize > maxBlockSize) {
 		logPrintf(LOG_ERROR, "decryptBlock: decrypted block too large: %zu, at most %zu expected\n",
-				cachedSize, maxBlockSize);
+				decryptedBufSize, maxBlockSize);
+		free(decryptedBuf);
 		return 5;
 	}
-	if (cachedSize < expectedReadSize) {
+
+	// the cache takes the buffer: give back what the margin and
+	// a shorter (last) block don't use
+	char* shrunk = realloc(decryptedBuf, decryptedBufSize > 0 ? decryptedBufSize : 1);
+	if (shrunk != NULL) {
+		decryptedBuf = shrunk;
+	}
+	*data = decryptedBuf;
+	*dataSize = decryptedBufSize;
+	return 0;
+}
+
+static int copyBlock(const char* data, size_t size, size_t maxBlockSize,
+	size_t expectedReadSize, size_t offset, char* dst)
+{
+	// checked on every call, not only when the block is fetched: a cached
+	// block may be needed by a call that expects more of it, or allows less
+	if (size > maxBlockSize) {
+		logPrintf(LOG_ERROR, "decryptBlock: decrypted block too large: %zu, at most %zu expected\n",
+				size, maxBlockSize);
+		return 5;
+	}
+	if (size < expectedReadSize) {
 		logPrintf(LOG_ERROR, "decryptBlock: expected decrypted block size at least %zu, got %zu\n",
-				expectedReadSize, cachedSize);
+				expectedReadSize, size);
 		return 3;
 	}
-
-	*data = cachedData;
-	*dataSize = cachedSize;
+	memcpy(dst, data + offset, expectedReadSize - offset);
 	return 0;
+}
+
+int decryptBlock(const char* block, size_t maxBlockSize, size_t expectedReadSize,
+	size_t offset, char* dst)
+{
+	if (offset > expectedReadSize) {
+		logPrintf(LOG_ERROR, "decryptBlock: offset %zu past expectedReadSize %zu\n",
+				offset, expectedReadSize);
+		return 8;
+	}
+
+	pthread_mutex_lock(&blockMutex);
+	for (;;) {
+		const char* cachedData;
+		size_t cachedSize;
+		if (cacheGet(block, &cachedData, &cachedSize) == 0) {
+			int res = copyBlock(cachedData, cachedSize, maxBlockSize,
+				expectedReadSize, offset, dst);
+			pthread_mutex_unlock(&blockMutex);
+			return res;
+		}
+		if (findLoadingBlock(block) < 0) {
+			break;
+		}
+		pthread_cond_wait(&blockLoaded, &blockMutex);
+	}
+	// block stays valid until it's removed below, before returning
+	if (addToDynArray(&loadingBlocks, (void*)block) != 0) {
+		pthread_mutex_unlock(&blockMutex);
+		return 6;
+	}
+	pthread_mutex_unlock(&blockMutex);
+
+	char* data;
+	size_t dataSize;
+	int res = fetchBlock(block, maxBlockSize, &data, &dataSize);
+
+	pthread_mutex_lock(&blockMutex);
+	removeFromDynArrayUnorderedByIndex(&loadingBlocks, findLoadingBlock(block));
+	if (loadingBlocks.len == 0) {
+		freeDynArray(&loadingBlocks);
+	}
+	pthread_cond_broadcast(&blockLoaded);
+	if (res == 0) {
+		res = copyBlock(data, dataSize, maxBlockSize, expectedReadSize, offset, dst);
+		if (cachePut(block, data, dataSize) != 0) {
+			logPrintf(LOG_WARNING, "decryptBlock: cachePut failed\n");
+			free(data);
+		}
+	}
+	pthread_mutex_unlock(&blockMutex);
+	return res;
 }

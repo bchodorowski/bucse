@@ -14,6 +14,8 @@ int logPrintf(int verbosity, char* format, ...)
 		return 0;
 	}
 
+	// one line at a time, also from several threads
+	flockfile(stdout);
 	fprintf(stdout, "[%s]: ", verbosityLabels[verbosity]);
 
 	va_list ptr;
@@ -23,6 +25,7 @@ int logPrintf(int verbosity, char* format, ...)
 	va_end(ptr);
 
 	fflush(stdout);
+	funlockfile(stdout);
 	return result;
 }
 

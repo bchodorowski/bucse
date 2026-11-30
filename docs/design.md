@@ -315,6 +315,21 @@ flushed yet) where the undone action had removed a file or a directory is put
 aside, and put back once all actions are applied again (taking the file
 that is there then, if nothing was written to the local one).
 
+## Threads and locking
+
+libfuse runs operations in several threads, and a tick thread finds new
+action files. The tree and the actions are guarded by one mutex,
+`bucseMutex`. A read holds it only to find the blocks it needs; it fetches
+and decrypts them without it, so a slow read doesn't block other operations.
+For now, a flush and the tick thread still hold it during their I/O.
+
+Other locks, always taken after `bucseMutex`, never the other way round:
+
+- the block mutex (`operations.c`): the cache, and the blocks being fetched.
+  A block is fetched once; other threads that need it wait for it.
+- the ssh mutex (`dest_ssh.c`): a libssh session must not be used by two
+  threads at once, so ssh transfers still go one at a time.
+
 ## Historic snapshots
 
 `bucse-mount -S TIME` (`--snapshot=TIME`, `-o snapshot=TIME`) mounts the

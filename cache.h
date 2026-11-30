@@ -1,4 +1,8 @@
 /*
+ * The cache is not thread-safe: decryptBlock() (operations.c) guards it.
+ */
+
+/*
  * Prepares the cache mechanism.
  *
  * @return 0 on success, error code on error
@@ -23,8 +27,7 @@ int cacheGet(const char* block, const char** data, size_t *size);
  * caller still owns data. The new entry itself is never evicted by this call,
  * even if it is larger than the cache.
  *
- * @param block A block to put. The string must stay valid while the block is
- *              cached.
+ * @param block A block to put (copied).
  * @param data malloc()ed buffer that holds the data.
  * @param size Block size.
  * @return 0 on success, error code on error
