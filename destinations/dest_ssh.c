@@ -126,13 +126,21 @@ static int verify_knownhost(ssh_session session)
 	return 0;
 }
 
+// libssh 0.11+ caps each request to the server's limit; older versions
+// don't, so keep to 32 KB, which every server accepts
+#if LIBSSH_VERSION_INT >= SSH_VERSION_INT(0, 11, 0)
+#define MAX_SFTP_REQUEST SIZE_MAX
+#else
+#define MAX_SFTP_REQUEST 32768
+#endif
+
 static ssize_t sftp_write_multiple_calls(sftp_file file, const void* buf, size_t size)
 {
 	size_t sentBytes = 0;
 	while (sentBytes < size) {
 		size_t bytesToSend = size - sentBytes;
-		if (bytesToSend > 32768)
-			bytesToSend = 32768;
+		if (bytesToSend > MAX_SFTP_REQUEST)
+			bytesToSend = MAX_SFTP_REQUEST;
 
 		ssize_t res = sftp_write(file, (char*)buf+sentBytes, bytesToSend);
 		if (res <= 0) // 0 would loop forever
@@ -148,8 +156,8 @@ static ssize_t sftp_read_multiple_calls(sftp_file file, void* buf, size_t size)
 	size_t receivedBytes = 0;
 	while (receivedBytes < size) {
 		size_t bytesToReceive = size - receivedBytes;
-		if (bytesToReceive > 32768)
-			bytesToReceive = 32768;
+		if (bytesToReceive > MAX_SFTP_REQUEST)
+			bytesToReceive = MAX_SFTP_REQUEST;
 
 		ssize_t res = sftp_read(file, (char*)buf+receivedBytes, bytesToReceive);
 		if (res < 0)
