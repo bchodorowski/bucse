@@ -34,47 +34,19 @@ int makeDirectory(const char *path, int hasMtime, int64_t mtime)
 		return -EROFS;
 	}
 
-	if (path == NULL) {
-		return -EIO;
-	}
-
 	FilesystemDir *containingDir = NULL;
 	const char *dirName = NULL;
 
-	if (strcmp(path, "/") == 0) {
-		return -EACCES;
-	} else if (path[0] == '/') {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		dirName = path_split(path+1, &pathArray);
-		if (dirName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_mkdir: path_split() failed\n");
-			return -ENOMEM;
-		}
-		//path_debugPrint(&pathArray);
-
-		containingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (containingDir == NULL) {
-			logPrintf(LOG_ERROR, "bucse_mkdir: path not found when adding directory %s\n", path);
-			return -ENOENT;
-		}
-
-		FilesystemDir *dir = findDir(containingDir, dirName);
-		if (dir != NULL) {
-			return -EEXIST;
-		}
-		FilesystemFile* file = findFile(containingDir, dirName);
-		if (file != NULL) {
-			return -EEXIST;
-		}
-	} else {
-		return -ENOENT;
+	int result = lookupPath(path, &containingDir, &dirName);
+	if (result != 0) {
+		return result;
+	}
+	if (findDir(containingDir, dirName) || findFile(containingDir, dirName)) {
+		return -EEXIST;
 	}
 
 	// another client may have removed the containing directory
-	int result = recreatePendingDirs(containingDir);
+	result = recreatePendingDirs(containingDir);
 	if (result != 0) {
 		return result;
 	}

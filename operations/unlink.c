@@ -28,48 +28,15 @@ static int bucse_unlink(const char *path)
 		return -EROFS;
 	}
 
-	if (path == NULL) {
-		return -EIO;
-	}
-
 	FilesystemFile *file = NULL;
 	FilesystemDir *containingDir = NULL;
 
-	if (strcmp(path, "/") == 0) {
-		return -EACCES;
-	} else if (path[0] == '/') {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		const char *fileName = path_split(path+1, &pathArray);
-		if (fileName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_unlink: path_split() failed\n");
-			return -ENOMEM;
-		}
-		//path_debugPrint(&pathArray);
-
-		containingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (containingDir == NULL) {
-			logPrintf(LOG_ERROR, "bucse_unlink: path not found when deleting file %s\n", path);
-			return -ENOENT;
-		}
-
-		file = findFile(containingDir, fileName);
-		if (file == NULL) {
-			FilesystemDir* dir = findDir(containingDir, fileName);
-			if (dir) {
-				return -EACCES;
-			} else {
-				return -ENOENT;
-			}
-		}
-		if (file->flushing) {
-			return RETRY_AFTER_FLUSH;
-		}
-		// continue working with the file below
-	} else {
-		return -ENOENT;
+	int res = lookupFile(path, &containingDir, &file);
+	if (res != 0) {
+		return res;
+	}
+	if (file->flushing) {
+		return RETRY_AFTER_FLUSH;
 	}
 
 	// flush file to be sure pending writes have been saved

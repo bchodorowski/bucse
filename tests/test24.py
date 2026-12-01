@@ -99,9 +99,6 @@ check()
 bucseTests.verifyFailOnError(allowedErrors = [
     "doAction: a directory with that name already exists",
     "doAction: a file with that name already exists",
-    # closing d/f: d is a file now
-    "bucse_flush: path not found",
-    "bucse_release: path not found",
 ])
 check()
 

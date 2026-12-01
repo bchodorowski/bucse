@@ -41,47 +41,14 @@ static int bucse_write(const char *path, const char *buf, size_t size, off_t off
 		return -EROFS;
 	}
 
-	if (path == NULL) {
-		return -EIO;
-	}
-
 	FilesystemFile *file = NULL;
 
-	if (strcmp(path, "/") == 0) {
-		return -EACCES;
-	} else if (path[0] == '/') {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		const char *fileName = path_split(path+1, &pathArray);
-		if (fileName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_write: path_split() failed\n");
-			return -ENOMEM;
-		}
-		//path_debugPrint(&pathArray);
-
-		FilesystemDir *containingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (containingDir == NULL) {
-			logPrintf(LOG_ERROR, "bucse_write: path not found when writing file %s\n", path);
-			return -ENOENT;
-		}
-
-		file = findFile(containingDir, fileName);
-		if (file == NULL) {
-			FilesystemDir* dir = findDir(containingDir, fileName);
-			if (dir) {
-				return -EACCES;
-			} else {
-				return -ENOENT;
-			}
-		}
-		if (file->flushing) {
-			return RETRY_AFTER_FLUSH;
-		}
-		// continue working with the file below
-	} else {
-		return -ENOENT;
+	int res = lookupFile(path, NULL, &file);
+	if (res != 0) {
+		return res;
+	}
+	if (file->flushing) {
+		return RETRY_AFTER_FLUSH;
 	}
 
 	// a write that goes on right where the last pending write ends (e.g.

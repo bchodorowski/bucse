@@ -19,45 +19,26 @@ static int bucse_release(const char *path, struct fuse_file_info *fi)
 {
 	logPrintf(LOG_DEBUG, "release %s, access mode %d\n", path, fi->flags);
 
-	if (path == NULL) {
-		return -EIO;
-	}
-
 	if ((fi->flags & O_ACCMODE) == O_RDONLY) {
 		return 0;
 	}
 
-	if (strcmp(path, "/") == 0) {
-		return -EACCES;
-	} else if (path[0] == '/') {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		const char *fileName = path_split(path+1, &pathArray);
-		if (fileName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_release: path_split() failed\n");
-			return -ENOMEM;
-		}
-		//path_debugPrint(&pathArray);
-
-		FilesystemDir *containingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (containingDir == NULL) {
-			logPrintf(LOG_ERROR, "bucse_release: path not found when releasing file %s\n", path);
-			return -ENOENT;
-		}
-
-		FilesystemFile *file = findFile(containingDir, fileName);
-		if (file && file->flushing) {
-			return RETRY_AFTER_FLUSH;
-		}
-		if (file) {
-			if (flushFileUnlocking(file) != 0) {
-				return -EIO;
-			}
-		}
-	} else {
-		return -ENOENT;
+	FilesystemDir *containingDir;
+	const char *fileName;
+	int res = lookupPath(path, &containingDir, &fileName);
+	if (res != 0) {
+		return res;
+	}
+	// nothing to do if the file was removed meanwhile
+	FilesystemFile *file = findFile(containingDir, fileName);
+	if (file == NULL) {
+		return 0;
+	}
+	if (file->flushing) {
+		return RETRY_AFTER_FLUSH;
+	}
+	if (flushFileUnlocking(file) != 0) {
+		return -EIO;
 	}
 
 	return 0;

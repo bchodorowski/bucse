@@ -318,7 +318,7 @@ int destLocalGetStorageFile(const char* filename, char *buf, size_t *size)
 		return 2;
 	}
 
-	int bytesRead = 0;
+	size_t bytesRead = 0;
 	while (!feof(file) && !ferror(file) && bytesRead < *size) {
 		bytesRead += fread(buf + bytesRead, 1, *size - bytesRead, file);
 	}
@@ -400,7 +400,7 @@ int destLocalGetRepositoryJsonFile(char *buf, size_t *size)
 		return 1;
 	}
 
-	int bytesRead = 0;
+	size_t bytesRead = 0;
 	while (!feof(file) && !ferror(file) && bytesRead < *size) {
 		bytesRead += fread(buf + bytesRead, 1, *size - bytesRead, file);
 	}
@@ -447,7 +447,7 @@ int destLocalGetRepositoryFile(char *buf, size_t *size)
 		return 1;
 	}
 
-	int bytesRead = 0;
+	size_t bytesRead = 0;
 	while (!feof(file) && !ferror(file) && bytesRead < *size) {
 		bytesRead += fread(buf + bytesRead, 1, *size - bytesRead, file);
 	}

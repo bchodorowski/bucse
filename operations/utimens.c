@@ -59,33 +59,20 @@ static int bucse_utimens(const char *path, const struct timespec tv[2],
 		return -EROFS;
 	}
 
-	if (path == NULL || path[0] != '/') {
-		return -ENOENT;
-	}
-
 	FilesystemFile* file = NULL;
 	FilesystemDir* dir = NULL;
-	if (strcmp(path, "/") == 0) {
+	if (path != NULL && strcmp(path, "/") == 0) {
 		dir = root;
 	} else {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		const char *fileName = path_split(path+1, &pathArray);
-		if (fileName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_utimens: path_split() failed\n");
-			return -ENOMEM;
+		FilesystemDir *containingDir;
+		const char *name;
+		int res = lookupPath(path, &containingDir, &name);
+		if (res != 0) {
+			return res;
 		}
-
-		FilesystemDir *containingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (containingDir == NULL) {
-			return -ENOENT;
-		}
-
-		file = findFile(containingDir, fileName);
+		file = findFile(containingDir, name);
 		if (file == NULL) {
-			dir = findDir(containingDir, fileName);
+			dir = findDir(containingDir, name);
 			if (dir == NULL) {
 				return -ENOENT;
 			}

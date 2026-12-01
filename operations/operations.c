@@ -21,8 +21,76 @@
 
 pthread_mutex_t bucseMutex;
 
+int lookupPath(const char* path, FilesystemDir** containingDir, const char** name)
+{
+	if (path == NULL) {
+		return -EIO;
+	}
+	if (path[0] != '/') {
+		return -ENOENT;
+	}
+	if (path[1] == '\0') {
+		return -EACCES;
+	}
+
+	DynArray pathArray;
+	memset(&pathArray, 0, sizeof(DynArray));
+	*name = path_split(path+1, &pathArray);
+	if (*name == NULL) {
+		logPrintf(LOG_ERROR, "lookupPath: path_split() failed\n");
+		return -ENOMEM;
+	}
+	*containingDir = findContainingDir(&pathArray);
+	path_free(&pathArray);
+	return *containingDir ? 0 : -ENOENT;
+}
+
+int lookupFile(const char* path, FilesystemDir** containingDir, FilesystemFile** file)
+{
+	FilesystemDir* dir;
+	const char* name;
+	int res = lookupPath(path, &dir, &name);
+	if (res != 0) {
+		return res;
+	}
+	*file = findFile(dir, name);
+	if (*file == NULL) {
+		return findDir(dir, name) ? -EACCES : -ENOENT;
+	}
+	if (containingDir) {
+		*containingDir = dir;
+	}
+	return 0;
+}
+
 extern Destination *destination;
 extern Encryption *encryption;
+
+int addNewFile(FilesystemDir* containingDir, const char* name)
+{
+	FilesystemFile* newFile = calloc(1, sizeof(FilesystemFile));
+	if (newFile == NULL) {
+		logPrintf(LOG_ERROR, "addNewFile: calloc(): %s\n", strerror(errno));
+		return -ENOMEM;
+	}
+	// freed when the flush replaces it with the name in its action
+	newFile->name = strdup(name);
+	if (newFile->name == NULL) {
+		logPrintf(LOG_ERROR, "addNewFile: strdup(): %s\n", strerror(errno));
+		free(newFile);
+		return -ENOMEM;
+	}
+	newFile->atime = newFile->mtime = getCurrentTimeNs();
+	newFile->dirtyFlags = DirtyFlagPendingCreate;
+	newFile->parentDir = containingDir;
+
+	if (addToDynArray(&containingDir->files, newFile) != 0) {
+		free((char*)newFile->name);
+		free(newFile);
+		return -ENOMEM;
+	}
+	return 0;
+}
 
 int encryptAndAddActionFile(Action* newAction)
 {

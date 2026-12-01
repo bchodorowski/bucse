@@ -722,10 +722,14 @@ int destSshGetStorageFile(const char* filename, char *buf, size_t *size)
 		return 2;
 	}
 
-	int bytesRead = sftp_read_multiple_calls(file, buf, *size);
+	ssize_t bytesRead = sftp_read_multiple_calls(file, buf, *size);
 	sftp_close(file);
 
-	if (bytesRead >= *size) {
+	if (bytesRead < 0) {
+		logPrintf(LOG_ERROR, "destSshGetStorageFile: sftp_read() failed\n");
+		return 2;
+	}
+	if ((size_t)bytesRead >= *size) {
 		logPrintf(LOG_ERROR, "destSshGetStorageFile: the file is too large for given buffer\n");
 
 		return 2;
@@ -823,10 +827,14 @@ int destSshGetRepositoryJsonFile(char *buf, size_t *size)
 		return 1;
 	}
 
-	int bytesRead = sftp_read_multiple_calls(file, buf, *size);
+	ssize_t bytesRead = sftp_read_multiple_calls(file, buf, *size);
 	sftp_close(file);
 
-	if (bytesRead >= *size) {
+	if (bytesRead < 0) {
+		logPrintf(LOG_ERROR, "destSshGetRepositoryJsonFile: sftp_read() failed\n");
+		return 2;
+	}
+	if ((size_t)bytesRead >= *size) {
 		logPrintf(LOG_ERROR, "destSshGetRepositoryJsonFile: repository.json file is too large\n");
 
 		return 2;
@@ -876,10 +884,14 @@ int destSshGetRepositoryFile(char *buf, size_t *size)
 		return 1;
 	}
 
-	int bytesRead = sftp_read_multiple_calls(file, buf, *size);
+	ssize_t bytesRead = sftp_read_multiple_calls(file, buf, *size);
 	sftp_close(file);
 
-	if (bytesRead >= *size) {
+	if (bytesRead < 0) {
+		logPrintf(LOG_ERROR, "destSshGetRepositoryFile: sftp_read() failed\n");
+		return 2;
+	}
+	if ((size_t)bytesRead >= *size) {
 		logPrintf(LOG_ERROR, "destSshGetRepositoryFile: repository file is too large\n");
 
 		return 2;

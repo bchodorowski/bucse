@@ -27,46 +27,17 @@ int bucse_rmdir(const char *path)
 		return -EROFS;
 	}
 
-	if (path == NULL) {
-		return -EIO;
-	}
-
 	FilesystemDir *containingDir = NULL;
 	const char *dirName = NULL;
 	FilesystemDir *dir = NULL;
 
-	if (strcmp(path, "/") == 0) {
-		return -EACCES;
-	} else if (path[0] == '/') {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		dirName = path_split(path+1, &pathArray);
-		if (dirName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_rmdir: path_split() failed\n");
-			return -ENOMEM;
-		}
-		//path_debugPrint(&pathArray);
-
-		containingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (containingDir == NULL) {
-			logPrintf(LOG_ERROR, "bucse_rmdir: path not found when removing directory %s\n", path);
-			return -ENOENT;
-		}
-
-		dir = findDir(containingDir, dirName);
-		if (dir == NULL) {
-			FilesystemFile* file = findFile(containingDir, dirName);
-			if (file != NULL) {
-				return -EACCES;
-			} else {
-				return -ENOENT;
-			}
-		}
-		// continue working with the dir below
-	} else {
-		return -ENOENT;
+	int res = lookupPath(path, &containingDir, &dirName);
+	if (res != 0) {
+		return res;
+	}
+	dir = findDir(containingDir, dirName);
+	if (dir == NULL) {
+		return findFile(containingDir, dirName) ? -EACCES : -ENOENT;
 	}
 
 	if (dir->files.len > 0 || dir->dirs.len > 0) {

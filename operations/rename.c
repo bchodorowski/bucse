@@ -382,10 +382,6 @@ static int bucse_rename(const char *srcPath, const char *dstPath,
 		return -EROFS;
 	}
 
-	if (srcPath == NULL || dstPath == NULL) {
-		return -EIO;
-	}
-
 	if ((flags & ~(RENAME_NOREPLACE | RENAME_EXCHANGE)) != 0
 		|| ((flags & RENAME_NOREPLACE) && (flags & RENAME_EXCHANGE))) {
 		logPrintf(LOG_ERROR, "bucse_rename: unsupported flags %u\n", flags);
@@ -396,137 +392,71 @@ static int bucse_rename(const char *srcPath, const char *dstPath,
 	FilesystemDir *srcDir = NULL;
 	FilesystemDir *srcContainingDir = NULL;
 
-	if (strcmp(srcPath, "/") == 0) {
-		return -EACCES;
-	} else if (srcPath[0] == '/') {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		const char *fileName = path_split(srcPath+1, &pathArray);
-		if (fileName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_rename: path_split() failed\n");
-			return -ENOMEM;
-		}
-		//path_debugPrint(&pathArray);
-
-		srcContainingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (srcContainingDir == NULL) {
-			logPrintf(LOG_ERROR, "bucse_rename: path not found when moving file %s\n", srcPath);
+	const char *srcName;
+	int res = lookupPath(srcPath, &srcContainingDir, &srcName);
+	if (res != 0) {
+		return res;
+	}
+	srcFile = findFile(srcContainingDir, srcName);
+	if (srcFile == NULL) {
+		srcDir = findDir(srcContainingDir, srcName);
+		if (srcDir == NULL) {
 			return -ENOENT;
 		}
-
-		srcFile = findFile(srcContainingDir, fileName);
-		if (srcFile == NULL) {
-			FilesystemDir* dir = findDir(srcContainingDir, fileName);
-			if (dir) {
-				srcDir = dir;
-			} else {
-				return -ENOENT;
-			}
-		}
-		// continue working with the file below
-	} else {
-		return -ENOENT;
 	}
 
-	// srcContainingDir is not NULL
-	// either srcFile or srcDir is not NULL
+	// either srcFile or srcDir is set
 
-	FilesystemFile *dstFile = NULL;
-	FilesystemDir *dstDir = NULL;
 	FilesystemDir *dstContainingDir = NULL;
+	const char *dstName;
+	res = lookupPath(dstPath, &dstContainingDir, &dstName);
+	if (res != 0) {
+		return res;
+	}
+	FilesystemFile *dstFile = findFile(dstContainingDir, dstName);
+	FilesystemDir *dstDir = findDir(dstContainingDir, dstName);
 
-	if (strcmp(dstPath, "/") == 0) {
-		return -EACCES;
-	} else if (dstPath[0] == '/') {
-		DynArray pathArray;
-		memset(&pathArray, 0, sizeof(DynArray));
-		const char *fileName = path_split(dstPath+1, &pathArray);
-		if (fileName == NULL) {
-			logPrintf(LOG_ERROR, "bucse_rename: path_split() failed\n");
-			return -ENOMEM;
-		}
-		//path_debugPrint(&pathArray);
+	if ((srcFile && srcFile->flushing) || (dstFile && dstFile->flushing)
+		|| (srcDir && dirHasFlushingFile(srcDir))
+		|| (dstDir && dirHasFlushingFile(dstDir))) {
+		return RETRY_AFTER_FLUSH;
+	}
 
-		dstContainingDir = findContainingDir(&pathArray);
-		path_free(&pathArray);
-
-		if (dstContainingDir == NULL) {
-			logPrintf(LOG_ERROR, "bucse_rename: path not found when moving file %s\n", dstPath);
+	if (flags & RENAME_EXCHANGE) {
+		if (dstFile == NULL && dstDir == NULL) {
+			logPrintf(LOG_ERROR, "bucse_rename: exchange but destination %s not found\n", dstPath);
 			return -ENOENT;
 		}
-
-		dstFile = findFile(dstContainingDir, fileName);
-		dstDir = findDir(dstContainingDir, fileName);
-
-		if ((srcFile && srcFile->flushing) || (dstFile && dstFile->flushing)
-			|| (srcDir && dirHasFlushingFile(srcDir))
-			|| (dstDir && dirHasFlushingFile(dstDir))) {
-			return RETRY_AFTER_FLUSH;
+		// swapping directories would mean rewriting everything
+		// in them, see "Non-goals" in docs/design.md
+		if (srcDir != NULL || dstDir != NULL) {
+			logPrintf(LOG_ERROR, "bucse_rename: exchange of directories is not supported: %s %s\n", srcPath, dstPath);
+			return -EINVAL;
 		}
-
-		if (flags & RENAME_EXCHANGE) {
-			if (dstFile == NULL && dstDir == NULL) {
-				logPrintf(LOG_ERROR, "bucse_rename: exchange but destination %s not found\n", dstPath);
-				return -ENOENT;
-			}
-			// swapping directories would mean rewriting everything
-			// in them, see "Non-goals" in docs/design.md
-			if (srcDir != NULL || dstDir != NULL) {
-				logPrintf(LOG_ERROR, "bucse_rename: exchange of directories is not supported: %s %s\n", srcPath, dstPath);
-				return -EINVAL;
-			}
-			return exchangeFiles(srcFile, srcContainingDir, dstFile, dstContainingDir);
-		}
-
-		if (srcFile != NULL) {
-			// rename file
-
-			if (dstDir) {
-				logPrintf(LOG_ERROR, "bucse_rename: destination %s is a directory\n", dstPath);
-				return -EISDIR;
-			}
-
-			if (flags & RENAME_NOREPLACE) {
-				if (dstFile != NULL) {
-					logPrintf(LOG_ERROR, "bucse_rename: noreplace but destination file %s found\n", dstPath);
-					return -EEXIST;
-				}
-
-			}
-
-		} else if (srcDir != NULL) {
-			if (dstFile) {
-				logPrintf(LOG_ERROR, "bucse_rename: destination %s is not a directory\n", dstPath);
-				return -ENOTDIR;
-			}
-			if (flags & RENAME_NOREPLACE) {
-				if (dstDir != NULL) {
-					logPrintf(LOG_ERROR, "bucse_rename: noreplace but destination dir %s found\n", dstPath);
-					return -EEXIST;
-				}
-
-			}
-		} else {
-			logPrintf(LOG_ERROR, "bucse_rename: Unexpected state\n");
-			return -EIO;
-		}
-
-		// continue working with the file below
-	} else {
-		return -ENOENT;
+		return exchangeFiles(srcFile, srcContainingDir, dstFile, dstContainingDir);
 	}
 
 	if (srcFile != NULL) {
+		if (dstDir) {
+			logPrintf(LOG_ERROR, "bucse_rename: destination %s is a directory\n", dstPath);
+			return -EISDIR;
+		}
+		if ((flags & RENAME_NOREPLACE) && dstFile != NULL) {
+			logPrintf(LOG_ERROR, "bucse_rename: noreplace but destination file %s found\n", dstPath);
+			return -EEXIST;
+		}
 		return renameFile(srcFile, srcContainingDir, dstFile, dstContainingDir, dstPath);
-	} else if (srcDir != NULL) {
-		return renameDir(srcDir, srcContainingDir, dstDir, dstContainingDir, dstPath);
-	} else {
-		logPrintf(LOG_ERROR, "bucse_rename: Unexpected state\n");
-		return -EIO;
 	}
 
+	if (dstFile) {
+		logPrintf(LOG_ERROR, "bucse_rename: destination %s is not a directory\n", dstPath);
+		return -ENOTDIR;
+	}
+	if ((flags & RENAME_NOREPLACE) && dstDir != NULL) {
+		logPrintf(LOG_ERROR, "bucse_rename: noreplace but destination dir %s found\n", dstPath);
+		return -EEXIST;
+	}
+	return renameDir(srcDir, srcContainingDir, dstDir, dstContainingDir, dstPath);
 }
 	
 int bucse_rename_guarded(const char *srcPath, const char *dstPath,

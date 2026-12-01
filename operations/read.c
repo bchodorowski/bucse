@@ -71,48 +71,12 @@ static void freeBlocksToRead(DynArray *blocksToRead)
 	freeDynArray(blocksToRead);
 }
 
-// finds the file at path; returns 0 or a negative errno
-static int lookupFile(const char *path, FilesystemFile **file)
-{
-	if (path == NULL) {
-		return -EIO;
-	}
-	if (strcmp(path, "/") == 0) {
-		return -EACCES;
-	}
-	if (path[0] != '/') {
-		return -ENOENT;
-	}
-
-	DynArray pathArray;
-	memset(&pathArray, 0, sizeof(DynArray));
-	const char *fileName = path_split(path+1, &pathArray);
-	if (fileName == NULL) {
-		logPrintf(LOG_ERROR, "bucse_read: path_split() failed\n");
-		return -ENOMEM;
-	}
-
-	FilesystemDir *containingDir = findContainingDir(&pathArray);
-	path_free(&pathArray);
-
-	if (containingDir == NULL) {
-		logPrintf(LOG_ERROR, "bucse_read: path not found when reading file %s\n", path);
-		return -ENOENT;
-	}
-
-	*file = findFile(containingDir, fileName);
-	if (*file == NULL) {
-		return findDir(containingDir, fileName) ? -EACCES : -ENOENT;
-	}
-	return 0;
-}
-
 // with bucseMutex held: finds the blocks to read (and their block size)
 static int prepareRead(const char *path, size_t size, off_t offset,
 	DynArray *blocksToRead, int *blockSize)
 {
 	FilesystemFile *file = NULL;
-	int res = lookupFile(path, &file);
+	int res = lookupFile(path, NULL, &file);
 	if (res != 0) {
 		return res;
 	}
@@ -182,7 +146,7 @@ int bucse_read_guarded(const char *path, char *buf, size_t size, off_t offset,
 	// the file may have been removed or replaced meanwhile
 	pthread_mutex_lock(&bucseMutex);
 	FilesystemFile *file = NULL;
-	if (lookupFile(path, &file) == 0) {
+	if (lookupFile(path, NULL, &file) == 0) {
 		file->atime = getCurrentTimeNs();
 	}
 	pthread_mutex_unlock(&bucseMutex);

@@ -1,5 +1,17 @@
 extern pthread_mutex_t bucseMutex;
 
+// Splits path (as FUSE gives it, e.g. "/dir/name") into its containing
+// directory and its last part (a pointer into path). Returns 0 or a negative
+// errno: -EACCES for "/", -ENOENT if the containing directory doesn't exist.
+int lookupPath(const char* path, FilesystemDir** containingDir, const char** name);
+// Finds the file at path; containingDir may be NULL. Returns 0 or a negative
+// errno, as lookupPath(), and -EACCES for a directory, -ENOENT for nothing.
+int lookupFile(const char* path, FilesystemDir** containingDir, FilesystemFile** file);
+
+// Adds an empty file, not in the repository until it is flushed. Returns 0 or
+// a negative errno.
+int addNewFile(FilesystemDir* containingDir, const char* name);
+
 // Both write an action file. Before writing it they make room for the
 // actions with reserveActions(), so the caller's addAction() can't fail.
 int encryptAndAddActionFile(Action* newAction);
