@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <string.h>
+#include <pthread.h>
 
 #include "../conf.h"
 #include "../log.h"
@@ -72,9 +73,11 @@ void removeActionName(ActionNames* names, int64_t index)
 
 static ActionAddedCallback cachedActionAddedCallback;
 static FlushActionsAddedCallback cachedFlushActionsAddedCallback;
+static pthread_mutex_t* treeMutex;
 
-// files accepted, or written by this client
+// files accepted, or written by this client (in any thread)
 static ActionNames handledActions;
+static pthread_mutex_t handledMutex = PTHREAD_MUTEX_INITIALIZER;
 // files rejected or not readable, read again every conf.checkInterval seconds
 static ActionNames rejectedActions;
 
@@ -97,13 +100,42 @@ int actionFilesSetCallbackFlushActionsAdded(FlushActionsAddedCallback callback)
 	return 0;
 }
 
+void actionFilesSetTreeMutex(pthread_mutex_t* mutex)
+{
+	treeMutex = mutex;
+}
+
+static void lockTree()
+{
+	if (treeMutex) {
+		pthread_mutex_lock(treeMutex);
+	}
+}
+
+static void unlockTree()
+{
+	if (treeMutex) {
+		pthread_mutex_unlock(treeMutex);
+	}
+}
+
 void actionFilesMarkHandled(const char* name)
 {
+	pthread_mutex_lock(&handledMutex);
 	// if it can't be remembered, the file is read again, and its actions
 	// are dropped as duplicates
 	if (addActionName(&handledActions, name) != 0) {
 		logPrintf(LOG_WARNING, "out of memory, action file %s will be read again\n", name);
 	}
+	pthread_mutex_unlock(&handledMutex);
+}
+
+static int isHandled(const char* name)
+{
+	pthread_mutex_lock(&handledMutex);
+	int handled = findActionName(&handledActions, name) != -1;
+	pthread_mutex_unlock(&handledMutex);
+	return handled;
 }
 
 // The next listing comes within conf.checkInterval seconds: for a file that
@@ -143,7 +175,7 @@ static int handleActionFile(ActionFileSource* source, const char* nameToHandle)
 	char name[MAX_ACTION_NAME_LEN];
 	snprintf(name, MAX_ACTION_NAME_LEN, "%s", nameToHandle);
 
-	if (findActionName(&handledActions, name) != -1) {
+	if (isHandled(name)) {
 		return 0;
 	}
 
@@ -171,16 +203,30 @@ static int handleActionFile(ActionFileSource* source, const char* nameToHandle)
 		return 0;
 	}
 
+	lockTree();
+	// checked again: this client may have written it meanwhile (it marks
+	// the file handled with the tree mutex held)
+	if (isHandled(name)) {
+		unlockTree();
+		free(buf);
+		forgetRejected(name);
+		return 0;
+	}
 	// marked as handled only if accepted; a rejected file (e.g. not
 	// completely uploaded yet) is read again later
-	if (cachedActionAddedCallback(name, buf, size) == 0) {
-		forgetRejected(name);
+	int accepted = cachedActionAddedCallback(name, buf, size) == 0;
+	if (accepted) {
 		actionFilesMarkHandled(name);
+	}
+	unlockTree();
+	free(buf);
+
+	if (accepted) {
+		forgetRejected(name);
 	} else {
 		logPrintf(LOG_WARNING, "action file %s rejected, it will be read again\n", name);
 		rememberRejected(name);
 	}
-	free(buf);
 	return 1;
 }
 
@@ -234,9 +280,13 @@ int actionFilesTick(ActionFileSource* source)
 		}
 	}
 
+	// applied once, after all the files are added, so that they are sorted
+	// together; meanwhile the operations can run
 	if (flushNeeded) {
 		if (cachedFlushActionsAddedCallback) {
+			lockTree();
 			cachedFlushActionsAddedCallback();
+			unlockTree();
 		} else {
 			logPrintf(LOG_ERROR, "actionFilesTick: no flush actions added callback\n");
 		}

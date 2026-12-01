@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/inotify.h>
+#include <pthread.h>
 
 #include <json.h>
 

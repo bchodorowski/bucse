@@ -18,7 +18,7 @@
  *   removed.
  */
 
-// needs <stddef.h>, <stdint.h>, and dest.h (the callback types)
+// needs <stddef.h>, <stdint.h>, <pthread.h>, and dest.h (the callback types)
 
 // A list of action file names (or other short names, e.g. of storage files),
 // at most MAX_ACTION_NAME_LEN - 1 characters each.
@@ -69,6 +69,9 @@ typedef struct {
 } ActionFileSource;
 
 int actionFilesSetCallbackActionAdded(ActionAddedCallback callback);
+// Held while the callbacks run, not while files are listed or read. NULL
+// (the default): no locking.
+void actionFilesSetTreeMutex(pthread_mutex_t* mutex);
 int actionFilesSetCallbackFlushActionsAdded(FlushActionsAddedCallback callback);
 
 // Starts the watch (unless conf.noWatch) and reads every action file.

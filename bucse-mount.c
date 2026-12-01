@@ -33,6 +33,7 @@
 #include "fuseLoop.h"
 
 #include "destinations/dest.h"
+#include "destinations/actionFiles.h"
 #include "encryption/encr.h"
 
 #include "operations/operations.h" // TODO: remove?
@@ -273,9 +274,10 @@ void* tickThreadFunc(void* param)
 		}
 		pthread_mutex_unlock(&shutdownMutex);
 
-		pthread_mutex_lock(&bucseMutex);
+		// takes bucseMutex itself, only while it changes the tree
 		int tickResult = destination->tick();
 		// actions that couldn't be applied yet (out of memory)
+		pthread_mutex_lock(&bucseMutex);
 		flushActionsAdded();
 		pthread_mutex_unlock(&bucseMutex);
 
@@ -320,9 +322,7 @@ int bucse_fuse_main(int argc, char *argv[], const struct fuse_operations *op,
 	
 	// call postInit()
 	{
-		pthread_mutex_lock(&bucseMutex);
 		int tickResult = destination->postInit();
-		pthread_mutex_unlock(&bucseMutex);
 		if (tickResult != 0) {
 			res = 5;
 			goto out3;
@@ -656,6 +656,7 @@ int main(int argc, char** argv)
 	}
 	destination->setCallbackActionAdded(&actionAddedDecrypt);
 	destination->setCallbackFlushActionsAdded(&flushActionsAdded);
+	actionFilesSetTreeMutex(&bucseMutex);
 
 	if (parseRepositoryJsonFile() != 0) {
 		logPrintf(LOG_ERROR, "parseRepositoryJsonFile() failed\n");

@@ -1,7 +1,8 @@
 #!/bin/python3
 
 # Reads waiting for a slow ssh server don't block listing a directory: they
-# used to take all of libfuse's 10 worker threads. Only tested with the ssh
+# used to take all of libfuse's 10 worker threads, and the tick thread waited
+# for the ssh session with the global lock held. Only tested with the ssh
 # destination: the server's sftp-server is stopped (SIGSTOP) meanwhile.
 
 import bucseTests
@@ -28,9 +29,8 @@ for i in range(20):
     with open(path, "wb") as f:
         f.write(files[path])
 
-# empty cache; TODO: drop these options once the tick thread does its I/O
-# without the global lock
-bucseTests.remount(["-o", "no_watch", "-i", "3600", "-I", "3600"])
+# empty cache
+bucseTests.remount()
 
 # the newest sftp-server is the one of bucse-mount's connection
 PKILL = "pkill -%s -n -x sftp-server"

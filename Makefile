@@ -76,6 +76,7 @@ bucse-mount: bucse-mount.o \
 
 bucse-mount.o: bucse-mount.c \
 	destinations/dest.h \
+	destinations/actionFiles.h \
 	encryption/encr.h \
 	dynarray.h \
 	filesystem.h \
