@@ -309,7 +309,7 @@ int actionFilesPostInit(ActionFileSource* source)
 		logPrintf(LOG_WARNING, "can't watch for new action files, listing them "
 			"every %d seconds instead\n", conf.checkInterval);
 	} else {
-		logPrintf(LOG_NOTE, "watching for new action files, listing them every "
+		logPrintf(LOG_DEBUG, "watching for new action files, listing them every "
 			"%d seconds in case something was missed\n", conf.fullCheckInterval);
 		watching = 1;
 	}
