@@ -1,9 +1,6 @@
 - docs:
  - README:
-  - setup guide
-  - example usage
   - comparison to other software
-  - contribution guide
  - whitepaper
 - warning when using poor password strength (zxcvbn-c?)
 - investigate a memory leak in libfuse when using fsstress
