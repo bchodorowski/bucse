@@ -9,8 +9,11 @@ explains the core concepts and the invariants that every change must keep.
 - Build: `make`
 - Tests: `tests/allTests.sh` runs every `tests/test*.py` (Python) for both
   encryption backends (`none`, `aes`) and the local destination, with
-  bucse-mount under valgrind. Options: `--no-valgrind` (faster), or test file
-  names to run only those. Set `BUCSE_TEST_SSH=ssh://host/~/bucseTests` to
+  bucse-mount under valgrind. Options: `--no-valgrind` (faster),
+  `--single-thread` (mount with `-s`, so FUSE runs one operation at a time;
+  run it from time to time, not for every commit), or test file names to run
+  only those. Tests that start bucse-mount themselves (e.g. to check its
+  options) don't use `-s`. Set `BUCSE_TEST_SSH=ssh://host/~/bucseTests` to
   also test the ssh destination (needs key-based ssh login to the host).
   Outputs go to `tests/logs/`. The log of a failed test also contains the
   running processes, the test's pid, bucse-mount's valgrind log and its

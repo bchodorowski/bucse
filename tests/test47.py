@@ -4,7 +4,8 @@
 # slow ssh server (its sftp-server stopped with SIGSTOP), listing, stat and
 # reading a cached file don't block, a write to the flushing file waits for
 # it, and another client's action is applied after it. With the local
-# destination, the same steps run without stopping anything.
+# destination or --single-thread, the same steps run without stopping
+# anything.
 
 import bucseTests
 import os
@@ -16,6 +17,7 @@ bucseTests.parseArgs()
 
 bucseTests.mountDirs()
 ssh = bucseTests.parseSshRepoPath()
+stall = ssh and not bucseTests.argSingleThread
 
 KB = 1024
 mountDir = "test_%d" % bucseTests.pid
@@ -40,7 +42,7 @@ fd1 = holder1.open(flushedPath, os.O_WRONLY | os.O_CREAT)
 holder1.write(fd1, data1)
 fd2 = holder2.open(flushedPath, os.O_WRONLY)
 
-if ssh:
+if stall:
     sshArgs, _ = ssh
     # the newest sftp-server is the one of bucse-mount's connection
     PKILL = "pkill -%s -n -x sftp-server"
@@ -77,7 +79,7 @@ try:
     quickBlocked = quick.is_alive()
     writerWaited = writer.is_alive()
 finally:
-    if ssh:
+    if stall:
         resumer.communicate(b"\n")
 
 quick.join()
@@ -86,7 +88,7 @@ writer.join()
 holder2.close(fd2)
 
 assert not quickBlocked, "operations blocked while a flush waited for the server"
-if ssh:
+if stall:
     assert writerWaited, "a write didn't wait for the flush of its file"
 assert not errors, errors
 

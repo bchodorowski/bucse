@@ -3,10 +3,11 @@
 # Runs the tests for every combination of encryption backend (none, aes) and
 # destination (local, and ssh when BUCSE_TEST_SSH is set).
 #
-# Usage: ./allTests.sh [--no-valgrind] [--valgrind] [--stress] [test...]
-#   --no-valgrind  run bucse-mount without valgrind (faster, no memory checks)
-#   --valgrind     run bucse-mount under valgrind (the default)
-#   --stress       run the stress tests (stressTest*.py) instead of test*.py
+# Usage: ./allTests.sh [--no-valgrind] [--valgrind] [--single-thread] [--stress] [test...]
+#   --no-valgrind    run bucse-mount without valgrind (faster, no memory checks)
+#   --valgrind       run bucse-mount under valgrind (the default)
+#   --single-thread  mount with -s (FUSE runs one operation at a time)
+#   --stress         run the stress tests (stressTest*.py) instead of test*.py
 #   test...        run only the given tests, e.g. test3.py test12.py
 #
 # Environment:
@@ -30,6 +31,7 @@
 cd "$(dirname "$0")" || exit 1
 
 VALGRIND="--valgrind"
+SINGLE_THREAD=""
 PATTERN="test[0-9]*.py"
 TESTS=""
 PASSPHRASE="${BUCSE_TEST_PASSPHRASE:-12345}"
@@ -38,6 +40,7 @@ for arg in "$@"; do
 	case "$arg" in
 		--no-valgrind) VALGRIND="" ;;
 		--valgrind) VALGRIND="--valgrind" ;;
+		--single-thread) SINGLE_THREAD="--single-thread" ;;
 		--stress) PATTERN="stressTest[0-9]*.py" ;;
 		-*) echo "unknown option: $arg" >&2; exit 2 ;;
 		*) TESTS="$TESTS $arg" ;;
@@ -145,7 +148,7 @@ for destination in $DESTINATIONS; do
 			printf '%-30s ' "$name"
 			start=$(date +%s)
 
-			./"$test" -r "$repoPath" -e "$encryption" -p "$PASSPHRASE" $VALGRIND > "$log" 2>&1 &
+			./"$test" -r "$repoPath" -e "$encryption" -p "$PASSPHRASE" $VALGRIND $SINGLE_THREAD > "$log" 2>&1 &
 			pid=$!
 			wait $pid
 			result=$?

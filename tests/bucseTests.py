@@ -36,6 +36,7 @@ signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
 
 argDebug = False
 argValgrind = False
+argSingleThread = False
 argRepoPath = "."
 argEncryption = "none"
 argPassphrase = "12345"
@@ -51,6 +52,7 @@ def parseArgs():
     global argRepoPath
     global argEncryption
     global argPassphrase
+    global argSingleThread
 
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group()
@@ -59,6 +61,9 @@ def parseArgs():
         action="store_true")
     group.add_argument("--valgrind",
         help="Use valgrind.",
+        action="store_true")
+    parser.add_argument("--single-thread",
+        help="Mount with -s: FUSE runs one operation at a time.",
         action="store_true")
     parser.add_argument("--repo-path", "-r",
         help="Path where the repository will be placed.")
@@ -71,6 +76,8 @@ def parseArgs():
         argDebug = True
     if args.valgrind:
         argValgrind = True
+    if args.single_thread:
+        argSingleThread = True
     if args.repo_path:
         argRepoPath = args.repo_path
     if args.encryption:
@@ -137,6 +144,11 @@ def waitForRepoToBeMounted(mountDir, mountProc = None, timeout = 60):
         time.sleep(0.2)
 
 
+# bucse-mount arguments for --single-thread
+def threadArgs():
+    return ["-s"] if argSingleThread else []
+
+
 # extraArgs: more bucse-mount arguments, e.g. FUSE options
 def mountDirs(extraArgs = []):
     global argDebug
@@ -164,7 +176,7 @@ def mountDirs(extraArgs = []):
 
     # check for new action files every second (the default is 10), so that
     # waitForActionsHandled() and waitForFiles() don't wait long
-    argsList = ["../bucse-mount"] + passphraseArgs() + ["-i", "1", "-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid] + extraArgs
+    argsList = ["../bucse-mount"] + passphraseArgs() + ["-i", "1", "-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid] + threadArgs() + extraArgs
 
     if failOnError:
         argsList += ["-f", "-v 4"]
@@ -263,7 +275,7 @@ def remount(extraArgs = []):
     if argValgrind or failOnError:
         checkMountExit()
 
-    p = subprocess.run(["../bucse-mount"] + passphraseArgs() + ["-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid] + extraArgs)
+    p = subprocess.run(["../bucse-mount"] + passphraseArgs() + ["-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid] + threadArgs() + extraArgs)
     p.check_returncode()
 
     waitForRepoToBeMounted("test_%d" % pid)

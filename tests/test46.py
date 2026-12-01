@@ -3,7 +3,8 @@
 # Reads waiting for a slow ssh server don't block listing a directory: they
 # used to take all of libfuse's 10 worker threads, and the tick thread waited
 # for the ssh session with the global lock held. Only tested with the ssh
-# destination: the server's sftp-server is stopped (SIGSTOP) meanwhile.
+# destination (the server's sftp-server is stopped with SIGSTOP meanwhile),
+# and not with --single-thread.
 
 import bucseTests
 import os
@@ -15,8 +16,8 @@ bucseTests.parseArgs()
 
 bucseTests.mountDirs()
 ssh = bucseTests.parseSshRepoPath()
-if not ssh:
-    print("not an ssh repository, nothing to test")
+if not ssh or bucseTests.argSingleThread:
+    print("not an ssh repository, or single-threaded: nothing to test")
     bucseTests.testCleanup()
     exit(0)
 sshArgs, _ = ssh
