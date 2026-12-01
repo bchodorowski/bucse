@@ -343,7 +343,10 @@ Other locks, always taken after `bucseMutex`, never the other way round:
 - the block mutex (`operations.c`): the cache, and the blocks being fetched.
   A block is fetched once; other threads that need it wait for it.
 - the ssh mutex (`dest_ssh.c`): a libssh session must not be used by two
-  threads at once, so ssh transfers still go one at a time.
+  threads at once, so ssh transfers still go one at a time. With libssh
+  0.11 or newer, a transfer sends up to 16 sftp requests before it waits for
+  a reply, so it takes about one round trip instead of one per request
+  (older versions send one 32 KB request at a time).
 - the sync mutex (`dest_local.c`): whether blocks were written since
   `storage/` was last synced, held during the sync, since flushes write
   blocks in parallel.

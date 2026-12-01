@@ -135,6 +135,129 @@ static int verify_knownhost(ssh_session session)
 #define MAX_SFTP_REQUEST 32768
 #endif
 
+// reads one request at a time, until size bytes or the end of the file
+static ssize_t readSequentially(sftp_file file, void* buf, size_t size)
+{
+	size_t receivedBytes = 0;
+	while (receivedBytes < size) {
+		size_t bytesToReceive = size - receivedBytes;
+		if (bytesToReceive > MAX_SFTP_REQUEST)
+			bytesToReceive = MAX_SFTP_REQUEST;
+
+		ssize_t res = sftp_read(file, (char*)buf+receivedBytes, bytesToReceive);
+		if (res < 0)
+			return -1;
+
+		receivedBytes += (size_t)res;
+		if (res == 0)
+			return receivedBytes;
+	}
+	return receivedBytes;
+}
+
+#if LIBSSH_VERSION_INT >= SSH_VERSION_INT(0, 11, 0)
+
+// requests sent before waiting for a reply, so that a transfer isn't one
+// round trip per request
+#define PIPELINE_DEPTH 16
+
+typedef struct {
+	sftp_aio aio;
+	size_t offset;
+	size_t len;
+} SftpRequest;
+
+static ssize_t sftp_write_multiple_calls(sftp_file file, const void* buf, size_t size)
+{
+	SftpRequest reqs[PIPELINE_DEPTH];
+	int first = 0, count = 0, failed = 0;
+	size_t requested = 0;
+	// every request sent is waited for, also after an error
+	while (count > 0 || (!failed && requested < size)) {
+		while (!failed && count < PIPELINE_DEPTH && requested < size) {
+			SftpRequest* r = &reqs[(first + count) % PIPELINE_DEPTH];
+			ssize_t res = sftp_aio_begin_write(file, (const char*)buf + requested,
+				size - requested, &r->aio);
+			if (res <= 0) {
+				failed = 1;
+				break;
+			}
+			r->len = (size_t)res;
+			requested += r->len;
+			count++;
+		}
+		if (count == 0) {
+			break;
+		}
+		SftpRequest* r = &reqs[first];
+		if (sftp_aio_wait_write(&r->aio) != (ssize_t)r->len) {
+			failed = 1;
+		}
+		first = (first + 1) % PIPELINE_DEPTH;
+		count--;
+	}
+	return failed ? -1 : (ssize_t)size;
+}
+
+static ssize_t sftp_read_multiple_calls(sftp_file file, void* buf, size_t size)
+{
+	SftpRequest reqs[PIPELINE_DEPTH];
+	int first = 0, count = 0, failed = 0;
+	size_t requested = 0;
+	// bytes received without a gap from the start
+	size_t received = 0;
+	// a reply was shorter than requested: usually the end of the file
+	int shortRead = 0;
+	// but a later reply had data
+	int gap = 0;
+	while (count > 0 || (!failed && !shortRead && requested < size)) {
+		while (!failed && !shortRead && count < PIPELINE_DEPTH && requested < size) {
+			SftpRequest* r = &reqs[(first + count) % PIPELINE_DEPTH];
+			ssize_t res = sftp_aio_begin_read(file, size - requested, &r->aio);
+			if (res <= 0) {
+				failed = 1;
+				break;
+			}
+			r->offset = requested;
+			r->len = (size_t)res;
+			requested += r->len;
+			count++;
+		}
+		if (count == 0) {
+			break;
+		}
+		SftpRequest* r = &reqs[first];
+		ssize_t res = sftp_aio_wait_read(&r->aio, (char*)buf + r->offset, r->len);
+		if (res < 0) {
+			failed = 1;
+		} else if (shortRead) {
+			gap |= res > 0;
+		} else {
+			received += (size_t)res;
+			shortRead = (size_t)res < r->len;
+		}
+		first = (first + 1) % PIPELINE_DEPTH;
+		count--;
+	}
+	if (failed) {
+		return -1;
+	}
+	if (gap) {
+		// the server sent less than requested before the end of the file
+		if (sftp_seek64(file, received) != 0) {
+			return -1;
+		}
+		ssize_t res = readSequentially(file, (char*)buf + received, size - received);
+		if (res < 0) {
+			return -1;
+		}
+		received += (size_t)res;
+	}
+	return received;
+}
+
+#else
+
 static ssize_t sftp_write_multiple_calls(sftp_file file, const void* buf, size_t size)
 {
 	size_t sentBytes = 0;
@@ -154,22 +277,10 @@ static ssize_t sftp_write_multiple_calls(sftp_file file, const void* buf, size_t
 
 static ssize_t sftp_read_multiple_calls(sftp_file file, void* buf, size_t size)
 {
-	size_t receivedBytes = 0;
-	while (receivedBytes < size) {
-		size_t bytesToReceive = size - receivedBytes;
-		if (bytesToReceive > MAX_SFTP_REQUEST)
-			bytesToReceive = MAX_SFTP_REQUEST;
-
-		ssize_t res = sftp_read(file, (char*)buf+receivedBytes, bytesToReceive);
-		if (res < 0)
-			return -1;
-
-		receivedBytes += (size_t)res;
-		if (res == 0)
-			return receivedBytes;
-	}
-	return receivedBytes;
+	return readSequentially(file, buf, size);
 }
+
+#endif
 
 static ssh_session bucseSshSession;
 static sftp_session bucseSftpSession;
