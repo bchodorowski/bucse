@@ -30,6 +30,7 @@
 #include "cache.h"
 #include "tar.h"
 #include "time.h"
+#include "fuseLoop.h"
 
 #include "destinations/dest.h"
 #include "encryption/encr.h"
@@ -293,7 +294,6 @@ int bucse_fuse_main(int argc, char *argv[], const struct fuse_operations *op,
 	struct fuse *fuse;
 	struct fuse_cmdline_opts opts;
 	int res;
-	struct fuse_loop_config config;
 
 	// -h/--help and -V/--version never get here: bucse_opt_proc() handles
 	// them (with libfuse's fuse_main()) and exits
@@ -353,11 +353,8 @@ int bucse_fuse_main(int argc, char *argv[], const struct fuse_operations *op,
 
 	if (opts.singlethread)
 		res = fuse_loop(fuse);
-	else {
-		config.clone_fd = opts.clone_fd;
-		config.max_idle_threads = opts.max_idle_threads;
-		res = fuse_session_loop_mt(se, &config);
-	}
+	else
+		res = fuseLoopMt(se, opts.clone_fd, opts.max_idle_threads);
 	if (res)
 		res = 9;
 

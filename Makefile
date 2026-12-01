@@ -21,6 +21,7 @@ bucse-mount: bucse-mount.o \
 	log.o \
 	cache.o \
 	tar.o \
+	fuseLoop.o \
 	operations/operations.o \
 	operations/getattr.o \
 	operations/flush.o \
@@ -54,6 +55,7 @@ bucse-mount: bucse-mount.o \
 		log.o \
 		cache.o \
 		tar.o \
+		fuseLoop.o \
 		operations/operations.o \
 		operations/getattr.o \
 		operations/flush.o \
@@ -84,6 +86,7 @@ bucse-mount.o: bucse-mount.c \
 	cache.h \
 	tar.h \
 	time.h \
+	fuseLoop.h \
 	operations/operations.h \
 	operations/getattr.h \
 	operations/flush.h \
@@ -101,6 +104,11 @@ bucse-mount.o: bucse-mount.c \
 	operations/rename.h \
 	operations/init.h
 	$(CC) -c bucse-mount.c $(CFLAGS)
+
+# fuse_loop_cfg_set_max_threads() needs libfuse 3.12
+fuseLoop.o: fuseLoop.c \
+	fuseLoop.h
+	$(CC) -c fuseLoop.c $(CFLAGS) `pkg-config fuse3 --atleast-version=3.12 && echo -DHAVE_FUSE_LOOP_CFG`
 
 destinations/dest.o: destinations/dest.c \
 	log.h \
@@ -426,6 +434,7 @@ clean:
 		log.o \
 		cache.o \
 		tar.o \
+		fuseLoop.o \
 		operations/operations.o \
 		operations/getattr.o \
 		operations/flush.o \

@@ -317,11 +317,13 @@ that is there then, if nothing was written to the local one).
 
 ## Threads and locking
 
-libfuse runs operations in several threads, and a tick thread finds new
-action files. The tree and the actions are guarded by one mutex,
-`bucseMutex`. A read holds it only to find the blocks it needs; it fetches
-and decrypts them without it, so a slow read doesn't block other operations.
-For now, a flush and the tick thread still hold it during their I/O.
+libfuse runs operations in several threads (up to 64 with libfuse 3.12 or
+newer, otherwise its default 10, so operations waiting for the network can
+take them all), and a tick thread finds new action files. The tree and the
+actions are guarded by one mutex, `bucseMutex`. A read holds it only to
+find the blocks it needs; it fetches and decrypts them without it, so a
+slow read doesn't block other operations. For now, a flush and the tick
+thread still hold it during their I/O.
 
 Other locks, always taken after `bucseMutex`, never the other way round:
 
