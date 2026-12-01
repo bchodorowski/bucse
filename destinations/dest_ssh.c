@@ -234,9 +234,11 @@ static int syncStorageFiles()
 
 out:
 	free(storageFilePath);
-	// also on an error: the action isn't written then, and the next one
-	// doesn't need these blocks
-	freeActionNames(&unsyncedStorageFiles);
+	// kept on an error: they may be blocks of another flush, whose action
+	// comes later
+	if (result == 0) {
+		freeActionNames(&unsyncedStorageFiles);
+	}
 	return result;
 }
 static void invalidDestination() {

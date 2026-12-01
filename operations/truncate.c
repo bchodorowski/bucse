@@ -64,6 +64,9 @@ static int bucse_truncate(const char *path, long int newSize, struct fuse_file_i
 				return -ENOENT;
 			}
 		}
+		if (file->flushing) {
+			return RETRY_AFTER_FLUSH;
+		}
 		// continue working with the file below
 	} else {
 		return -ENOENT;
@@ -108,7 +111,10 @@ static int bucse_truncate(const char *path, long int newSize, struct fuse_file_i
 int bucse_truncate_guarded(const char *path, long int newSize, struct fuse_file_info *fi)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_truncate(path, newSize, fi);
+	int result;
+	while ((result = bucse_truncate(path, newSize, fi)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }

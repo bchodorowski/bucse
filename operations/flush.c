@@ -27,6 +27,29 @@
 extern Destination *destination;
 extern Encryption *encryption;
 
+int flushesRunning;
+static pthread_cond_t flushDone = PTHREAD_COND_INITIALIZER;
+
+void waitForFlush()
+{
+	pthread_cond_wait(&flushDone, &bucseMutex);
+}
+
+int dirHasFlushingFile(FilesystemDir* dir)
+{
+	for (int i=0; i<dir->files.len; i++) {
+		if (((FilesystemFile*)dir->files.objects[i])->flushing) {
+			return 1;
+		}
+	}
+	for (int i=0; i<dir->dirs.len; i++) {
+		if (dirHasFlushingFile(dir->dirs.objects[i])) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 // determine block size using a file size
 static int getBlockSize(size_t size)
 {
@@ -67,10 +90,17 @@ static int determineBlocksToWrite(char *blocksToWrite, off_t offset, size_t size
 	return 0;
 }
 
-int flushFile(FilesystemFile* file)
+// With unlock, bucseMutex is released while the blocks are written. Other
+// operations on the file wait meanwhile, and actions from other clients aren't
+// applied, so the file and its path stay as they are.
+static int doFlushFile(FilesystemFile* file, int unlock)
 {
 	if (file->dirtyFlags == DirtyFlagNotDirty) {
 		return 0;
+	}
+	if (file->flushing) {
+		logPrintf(LOG_ERROR, "flushFile: the file is being flushed already\n");
+		return 12;
 	}
 	// the operations reject changes in readOnly mode, this is the last
 	// guard against writing to the repository anyway
@@ -209,6 +239,11 @@ int flushFile(FilesystemFile* file)
 		free(decryptedBlockBuf);
 		logPrintf(LOG_ERROR, "flushFile: malloc(): %s\n", strerror(errno));
 		return 4;
+	}
+	if (unlock) {
+		file->flushing = 1;
+		flushesRunning++;
+		pthread_mutex_unlock(&bucseMutex);
 	}
 	int ioerror = 0;
 	for (int i=0; i<newContentLen; i++) {
@@ -363,6 +398,13 @@ int flushFile(FilesystemFile* file)
 			MAX_STORAGE_NAME_LEN);
 	}
 
+	if (unlock) {
+		pthread_mutex_lock(&bucseMutex);
+		flushesRunning--;
+		file->flushing = 0;
+		pthread_cond_broadcast(&flushDone);
+	}
+
 	free(encryptedBlockBuf);
 	free(decryptedBlockBuf);
 	free(blocksToWrite);
@@ -455,6 +497,16 @@ constructAction:;
 	return 0;
 }
 
+int flushFile(FilesystemFile* file)
+{
+	return doFlushFile(file, 0);
+}
+
+int flushFileUnlocking(FilesystemFile* file)
+{
+	return doFlushFile(file, 1);
+}
+
 static int bucse_flush(const char *path, struct fuse_file_info *fi)
 {
 	(void) fi;
@@ -496,6 +548,9 @@ static int bucse_flush(const char *path, struct fuse_file_info *fi)
 				return -ENOENT;
 			}
 		}
+		if (file->flushing) {
+			return RETRY_AFTER_FLUSH;
+		}
 		// continue working with the file below
 	} else {
 		return -ENOENT;
@@ -504,7 +559,7 @@ static int bucse_flush(const char *path, struct fuse_file_info *fi)
 	// every local change is written before close() returns: a pending
 	// truncate or create too (not only writes), so that it isn't left to
 	// the release, which the kernel sends after close() returns
-	if (flushFile(file) != 0) {
+	if (flushFileUnlocking(file) != 0) {
 		return -EIO;
 	}
 
@@ -514,7 +569,10 @@ static int bucse_flush(const char *path, struct fuse_file_info *fi)
 int bucse_flush_guarded(const char *path, struct fuse_file_info *fi)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_flush(path, fi);
+	int result;
+	while ((result = bucse_flush(path, fi)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }

@@ -15,6 +15,7 @@
 #include "../conf.h"
 
 #include "operations.h"
+#include "flush.h"
 
 #include "open.h"
 
@@ -60,6 +61,9 @@ int bucse_open(const char *path, struct fuse_file_info *fi)
 			}
 
 			if (fi->flags & O_TRUNC) {
+				if (file->flushing) {
+					return RETRY_AFTER_FLUSH;
+				}
 				file->truncSize = 0;
 				file->dirtyFlags |= DirtyFlagPendingTrunc;
 			}
@@ -75,7 +79,7 @@ int bucse_open(const char *path, struct fuse_file_info *fi)
 						logPrintf(LOG_ERROR, "bucse_open: cannot do that in readOnly mode\n");
 						return -EROFS;
 					}
-					FilesystemFile* newFile = malloc(sizeof(FilesystemFile));
+					FilesystemFile* newFile = calloc(1, sizeof(FilesystemFile));
 					if (newFile == NULL) {
 						logPrintf(LOG_ERROR, "bucse_open: malloc(): %s\n", strerror(errno));
 						return -ENOMEM;
@@ -117,7 +121,10 @@ int bucse_open(const char *path, struct fuse_file_info *fi)
 int bucse_open_guarded(const char *path, struct fuse_file_info *fi)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_open(path, fi);
+	int result;
+	while ((result = bucse_open(path, fi)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }

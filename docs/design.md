@@ -325,8 +325,18 @@ find the blocks it needs; it fetches and decrypts them without it, so a
 slow read doesn't block other operations. The tick thread lists, watches
 and reads action files without it, and takes it to add each file's actions
 and, once at the end of the tick, to apply them; meanwhile, actions can
-wait in actionsPending while operations run. For now, a flush still holds
-it during its I/O.
+wait in actionsPending while operations run.
+
+A flush on close, on a read or when pending writes reach their limit
+writes its blocks without `bucseMutex` too (and takes it again to write the
+action file). Meanwhile, its file is marked as being flushed: an operation
+that would change it, flush it or rename it (or a directory above it) waits
+until the flush ends and runs again, and actions from other clients aren't
+applied (they wait in actionsPending), so the file and its path don't change
+under the flush. Operations that flush a file as one step of several
+(truncate, unlink, utimens, rename) keep `bucseMutex` while they flush.
+Action files are still written with `bucseMutex` held, so an operation that
+writes one waits for a slow server with it.
 
 Other locks, always taken after `bucseMutex`, never the other way round:
 
@@ -334,6 +344,9 @@ Other locks, always taken after `bucseMutex`, never the other way round:
   A block is fetched once; other threads that need it wait for it.
 - the ssh mutex (`dest_ssh.c`): a libssh session must not be used by two
   threads at once, so ssh transfers still go one at a time.
+- the sync mutex (`dest_local.c`): whether blocks were written since
+  `storage/` was last synced, held during the sync, since flushes write
+  blocks in parallel.
 - the handled mutex (`actionFiles.c`): the names of the action files
   already handled. A file written by this client is marked handled with
   `bucseMutex` held, so the tick checks again with it held before it adds a

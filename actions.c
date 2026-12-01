@@ -319,7 +319,7 @@ static int doAction(Action* action)
 			return 3;
 		}
 
-		FilesystemFile* newFile = malloc(sizeof(FilesystemFile));
+		FilesystemFile* newFile = calloc(1, sizeof(FilesystemFile));
 		if (newFile == NULL) {
 			logPrintf(LOG_ERROR, "doAction: malloc(): %s\n", strerror(errno));
 			return 4;
@@ -839,7 +839,7 @@ static int undoAction(Action* action)
 				return 9;
 			}
 		}
-		FilesystemFile* newFile = malloc(sizeof(FilesystemFile));
+		FilesystemFile* newFile = calloc(1, sizeof(FilesystemFile));
 		if (newFile == NULL) {
 			logPrintf(LOG_ERROR, "undoAction: malloc(): %s\n", strerror(errno));
 			return 10;

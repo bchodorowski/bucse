@@ -255,7 +255,8 @@ operations/open.o: operations/open.c \
 	time.h \
 	log.h \
 	conf.h \
-	operations/operations.h
+	operations/operations.h \
+	operations/flush.h
 	$(CC) -c operations/open.c -o operations/open.o $(CFLAGS)
 
 operations/create.o: operations/create.c \
@@ -267,7 +268,8 @@ operations/create.o: operations/create.c \
 	log.h \
 	conf.h \
 	operations/operations.h \
-	operations/open.h
+	operations/open.h \
+	operations/flush.h
 	$(CC) -c operations/create.c -o operations/create.o $(CFLAGS)
 
 operations/release.o: operations/release.c \

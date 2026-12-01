@@ -89,6 +89,8 @@ static int bucse_utimens(const char *path, const struct timespec tv[2],
 			if (dir == NULL) {
 				return -ENOENT;
 			}
+		} else if (file->flushing) {
+			return RETRY_AFTER_FLUSH;
 		}
 	}
 
@@ -174,7 +176,10 @@ int bucse_utimens_guarded(const char *path, const struct timespec tv[2],
 	struct fuse_file_info *fi)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_utimens(path, tv, fi);
+	int result;
+	while ((result = bucse_utimens(path, tv, fi)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }

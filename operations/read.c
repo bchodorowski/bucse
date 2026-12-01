@@ -116,9 +116,12 @@ static int prepareRead(const char *path, size_t size, off_t offset,
 	if (res != 0) {
 		return res;
 	}
+	if (file->flushing) {
+		return RETRY_AFTER_FLUSH;
+	}
 
 	if (file->dirtyFlags != DirtyFlagNotDirty) {
-		if (flushFile(file) != 0) {
+		if (flushFileUnlocking(file) != 0) {
 			return -EIO;
 		}
 	}
@@ -145,7 +148,11 @@ int bucse_read_guarded(const char *path, char *buf, size_t size, off_t offset,
 	int blockSize = 0;
 
 	pthread_mutex_lock(&bucseMutex);
-	int res = prepareRead(path, size, offset, &blocksToRead, &blockSize);
+	int res;
+	while ((res = prepareRead(path, size, offset, &blocksToRead, &blockSize))
+			== RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	if (res != 0) {
 		freeBlocksToRead(&blocksToRead);

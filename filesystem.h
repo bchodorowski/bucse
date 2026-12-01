@@ -45,6 +45,8 @@ typedef struct
 	int64_t pendingWriteMtime;
 	FilesystemDir* parentDir;
 	size_t truncSize;
+	// set while flushFileUnlocking() writes its blocks without bucseMutex
+	int flushing;
 } FilesystemFile;
 
 extern FilesystemDir* root;

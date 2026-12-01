@@ -76,6 +76,9 @@ static int bucse_write(const char *path, const char *buf, size_t size, off_t off
 				return -ENOENT;
 			}
 		}
+		if (file->flushing) {
+			return RETRY_AFTER_FLUSH;
+		}
 		// continue working with the file below
 	} else {
 		return -ENOENT;
@@ -139,7 +142,7 @@ static int bucse_write(const char *path, const char *buf, size_t size, off_t off
 		|| file->pendingWrites.len >= MAX_PENDING_WRITES_COUNT) {
 		logPrintf(LOG_DEBUG, "bucse_write: too many pending writes (%d, %zu bytes), flushing\n",
 			file->pendingWrites.len, file->pendingWritesSize);
-		if (flushFile(file) != 0) {
+		if (flushFileUnlocking(file) != 0) {
 			return -EIO;
 		}
 	}
@@ -151,7 +154,10 @@ int bucse_write_guarded(const char *path, const char *buf, size_t size, off_t of
 		struct fuse_file_info *fi)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_write(path, buf, size, offset, fi);
+	int result;
+	while ((result = bucse_write(path, buf, size, offset, fi)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }

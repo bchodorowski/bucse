@@ -40,8 +40,11 @@ static char* repositoryStoragePath;
 // how this destination finds new action files, defined below
 static ActionFileSource localSource;
 
-// set when a storage file was written but storage/ hasn't been synced since
+// set when a storage file was written but storage/ hasn't been synced since;
+// guarded by syncMutex, which syncStorage() holds while it syncs, since
+// flushes write blocks in parallel
 static int storageUnsynced;
+static pthread_mutex_t syncMutex = PTHREAD_MUTEX_INITIALIZER;
 
 // fsync()s a file or a directory, so that its contents (for a directory: its
 // entries) are on disk
@@ -68,7 +71,7 @@ static int syncPath(const char* path)
 // of an fsync() per file. It syncs the whole filesystem that holds storage/
 // (also data that isn't bucse's), but that's usually cheaper than an fsync()
 // of each of the several blocks a flush writes.
-static int syncStorage()
+static int syncStorageLocked()
 {
 	if (!storageUnsynced) {
 		return 0;
@@ -88,6 +91,14 @@ static int syncStorage()
 
 	storageUnsynced = 0;
 	return 0;
+}
+
+static int syncStorage()
+{
+	pthread_mutex_lock(&syncMutex);
+	int res = syncStorageLocked();
+	pthread_mutex_unlock(&syncMutex);
+	return res;
 }
 
 // Writes buf to a new file at path. With doSync, the file is fsync()ed before
@@ -272,11 +283,14 @@ int destLocalPutStorageFile(const char* filename, char *buf, size_t size)
 
 	snprintf(storageFilePath, MAX_FILEPATH_LEN, "%s/%s", repositoryStoragePath, filename);
 
-	// not synced here: syncStorage() syncs all the blocks of a flush at once,
-	// before the action that uses them is written
-	storageUnsynced = 1;
 	int res = writeWholeFile(storageFilePath, buf, size, 0);
 	free(storageFilePath);
+	// not synced here: syncStorage() syncs all the blocks of a flush at once,
+	// before the action that uses them is written. Set after the write, so
+	// that a sync running meanwhile can't clear it.
+	pthread_mutex_lock(&syncMutex);
+	storageUnsynced = 1;
+	pthread_mutex_unlock(&syncMutex);
 	if (res != 0) {
 		logPrintf(LOG_ERROR, "destLocalPutStorageFile: writeWholeFile() failed: %d\n", res);
 		return 2;

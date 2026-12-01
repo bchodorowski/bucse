@@ -460,6 +460,12 @@ static int bucse_rename(const char *srcPath, const char *dstPath,
 		dstFile = findFile(dstContainingDir, fileName);
 		dstDir = findDir(dstContainingDir, fileName);
 
+		if ((srcFile && srcFile->flushing) || (dstFile && dstFile->flushing)
+			|| (srcDir && dirHasFlushingFile(srcDir))
+			|| (dstDir && dirHasFlushingFile(dstDir))) {
+			return RETRY_AFTER_FLUSH;
+		}
+
 		if (flags & RENAME_EXCHANGE) {
 			if (dstFile == NULL && dstDir == NULL) {
 				logPrintf(LOG_ERROR, "bucse_rename: exchange but destination %s not found\n", dstPath);
@@ -527,7 +533,10 @@ int bucse_rename_guarded(const char *srcPath, const char *dstPath,
 		unsigned int flags)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_rename(srcPath, dstPath, flags);
+	int result;
+	while ((result = bucse_rename(srcPath, dstPath, flags)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }

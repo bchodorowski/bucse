@@ -64,6 +64,9 @@ static int bucse_unlink(const char *path)
 				return -ENOENT;
 			}
 		}
+		if (file->flushing) {
+			return RETRY_AFTER_FLUSH;
+		}
 		// continue working with the file below
 	} else {
 		return -ENOENT;
@@ -129,7 +132,10 @@ static int bucse_unlink(const char *path)
 int bucse_unlink_guarded(const char *path)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_unlink(path);
+	int result;
+	while ((result = bucse_unlink(path)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }

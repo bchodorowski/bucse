@@ -264,6 +264,15 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 	return 1;
 }
 
+// Applies the actions waiting in actionsPending, unless a flush is writing
+// blocks without bucseMutex: its file must not change meanwhile.
+static void applyActionsAdded()
+{
+	if (flushesRunning == 0) {
+		flushActionsAdded();
+	}
+}
+
 void* tickThreadFunc(void* param)
 {
 	for (;;) {
@@ -276,9 +285,10 @@ void* tickThreadFunc(void* param)
 
 		// takes bucseMutex itself, only while it changes the tree
 		int tickResult = destination->tick();
-		// actions that couldn't be applied yet (out of memory)
+		// actions that couldn't be applied yet (out of memory, or a flush
+		// was running)
 		pthread_mutex_lock(&bucseMutex);
-		flushActionsAdded();
+		applyActionsAdded();
 		pthread_mutex_unlock(&bucseMutex);
 
 		if (tickResult != 0) {
@@ -655,7 +665,7 @@ int main(int argc, char** argv)
 		return 4;
 	}
 	destination->setCallbackActionAdded(&actionAddedDecrypt);
-	destination->setCallbackFlushActionsAdded(&flushActionsAdded);
+	destination->setCallbackFlushActionsAdded(&applyActionsAdded);
 	actionFilesSetTreeMutex(&bucseMutex);
 
 	if (parseRepositoryJsonFile() != 0) {

@@ -48,8 +48,11 @@ static int bucse_release(const char *path, struct fuse_file_info *fi)
 		}
 
 		FilesystemFile *file = findFile(containingDir, fileName);
+		if (file && file->flushing) {
+			return RETRY_AFTER_FLUSH;
+		}
 		if (file) {
-			if (flushFile(file) != 0) {
+			if (flushFileUnlocking(file) != 0) {
 				return -EIO;
 			}
 		}
@@ -63,7 +66,10 @@ static int bucse_release(const char *path, struct fuse_file_info *fi)
 int bucse_release_guarded(const char *path, struct fuse_file_info *fi)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_release(path, fi);
+	int result;
+	while ((result = bucse_release(path, fi)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }

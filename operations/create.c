@@ -16,6 +16,7 @@
 
 #include "operations.h"
 #include "open.h"
+#include "flush.h"
 
 #include "create.h"
 
@@ -73,7 +74,7 @@ static int bucse_create(const char *path, mode_t mode, struct fuse_file_info *fi
 		return -ENOENT;
 	}
 
-	FilesystemFile* newFile = malloc(sizeof(FilesystemFile));
+	FilesystemFile* newFile = calloc(1, sizeof(FilesystemFile));
 	if (newFile == NULL) {
 		logPrintf(LOG_ERROR, "bucse_create: malloc(): %s\n", strerror(errno));
 		return -ENOMEM;
@@ -108,7 +109,10 @@ static int bucse_create(const char *path, mode_t mode, struct fuse_file_info *fi
 int bucse_create_guarded(const char *path, mode_t mode, struct fuse_file_info *fi)
 {
 	pthread_mutex_lock(&bucseMutex);
-	int result = bucse_create(path, mode, fi);
+	int result;
+	while ((result = bucse_create(path, mode, fi)) == RETRY_AFTER_FLUSH) {
+		waitForFlush();
+	}
 	pthread_mutex_unlock(&bucseMutex);
 	return result;
 }
