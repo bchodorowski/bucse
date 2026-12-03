@@ -7,9 +7,9 @@ explains the core concepts and the invariants that every change must keep.
 
 - Install the requirements and build: see [README.md](README.md#compilation).
 - Build: `make`
-- Tests: `tests/allTests.sh` runs every `tests/test*.py` (Python) for both
-  encryption backends (`none`, `aes`) and the local destination, with
-  bucse-mount under valgrind. Options: `--no-valgrind` (faster),
+- Tests: `tests/allTests.sh` runs every `tests/test*.py` (Python) for all
+  three encryption backends (`none`, `aes`, `aes-gcm`) and the local
+  destination, with bucse-mount under valgrind. Options: `--no-valgrind` (faster),
   `--single-thread` (mount with `-s`, so FUSE runs one operation at a time;
   run it from time to time, not for every commit), or test file names to run
   only those. Tests that start bucse-mount themselves (e.g. to check its
@@ -20,7 +20,9 @@ explains the core concepts and the invariants that every change must keep.
   output (kept in `tests/tmp/` too). A run can be stopped with Ctrl+C (or SIGTERM):
   the running test is unmounted and its directories and repository removed.
   Test requirements: python3, valgrind, openssl (the command, to encrypt test
-  action files for `aes`). For the ssh destination, the host should have
+  data for `aes`, which checks that backend's format independently), and
+  `tests/bucseEncrypt` (built by `make`, to encrypt test data for
+  `aes-gcm`). For the ssh destination, the host should have
   inotify-tools (`sudo apt install inotify-tools`): without it, test43 tests
   only the fallback to listing.
 - Keep the regular tests quick and light: the whole `allTests.sh` run should
@@ -43,16 +45,21 @@ explains the core concepts and the invariants that every change must keep.
   starts), so run them from time to time, not for every commit.
 - The tests give bucse-init and bucse-mount the passphrase with
   `bucseTests.passphraseArgs()` (`-P` with a file in `tests/tmp/`), not with
-  `-p`, which only test36 uses.
+  `-p`, which only test36 uses. bucse-init gets `bucseTests.initArgs()`, which
+  sets a low scrypt cost for `aes-gcm` (the default takes long under
+  valgrind).
 - Action files in `tests/data/` are plain JSON; the tests encrypt them for the
-  repository's backend when copying them into it.
+  repository's backend when copying them into it, with
+  `bucseTests.encryptForRepo()` (a storage block or the `repository` file
+  needs its type, and a block its name, see "Encryption" in design.md).
 - Sample repositories for quickly trying out code changes:
-  `testRepoAes/`, `testRepoUnencrypted/`
+  `testRepoAesGcm/`, `testRepoAes/` (passphrase `12345`),
+  `testRepoUnencrypted/`
 - Debugging: mount in the foreground with verbose logging, then work with
   the files in `mountpoint`:
 
   ```
-  ./bucse-mount -f -v 4 -r testRepoAes mountpoint
+  ./bucse-mount -f -v 4 -r testRepoAesGcm mountpoint
   ```
 
 ## Coding conventions
@@ -80,7 +87,8 @@ explains the core concepts and the invariants that every change must keep.
 - Secrets (e.g. the passphrase): wipe a buffer with `wipeMemory()` (`conf.h`)
   once it's no longer needed, not with `memset()`, which the compiler may
   drop.
-- Dependencies: libfuse3, json-c, libssh, libarchive — avoid adding more.
+- Dependencies: libfuse3, json-c, libssh, libarchive, OpenSSL (libcrypto) -
+  avoid adding more.
 - Keep the Makefile simple.
 
 ## Rules for changes

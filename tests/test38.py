@@ -39,7 +39,7 @@ def check(name, args):
 
 try:
     check("bucse-init", ["../bucse-init"] + bucseTests.passphraseArgs()
-        + ["-e", bucseTests.argEncryption, repo])
+        + bucseTests.initArgs() + [repo])
     check("bucse-mount", ["../bucse-mount", "-f"] + bucseTests.passphraseArgs()
         + ["-r", repo, mountpoint])
 finally:

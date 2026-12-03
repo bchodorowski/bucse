@@ -71,7 +71,7 @@ blocks = [os.urandom(SHORT_BLOCK_SIZE), os.urandom(100)]
 blockNames = []
 for blockData in blocks:
     blockName = hashlib.sha1(blockData).hexdigest()
-    bucseTests.writeRepoFile("storage/%s" % blockName, bucseTests.encryptForRepo(blockData))
+    bucseTests.writeRepoFile("storage/%s" % blockName, bucseTests.encryptForRepo(blockData, "block", blockName))
     blockNames.append(blockName)
 action = json.dumps([{
     "time": int(time.time() * 1000000),

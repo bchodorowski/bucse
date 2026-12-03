@@ -1,6 +1,7 @@
 *.o
 bucse-init
 bucse-mount
+tests/bucseEncrypt
 tests/__pycache__
 tests/test_*
 tests/tmp

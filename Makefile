@@ -2,7 +2,7 @@ CC=gcc -O2 -DFUSE_USE_VERSION=34
 CFLAGS=`pkg-config fuse3 --cflags` `pkg-config json-c --cflags` -Wall -pedantic
 LIBS=`pkg-config fuse3 --libs` `pkg-config json-c --libs` -lpthread -lssl -lcrypto -lssh -larchive
 
-all: bucse-mount bucse-init
+all: bucse-mount bucse-init tests/bucseEncrypt
 
 bucse-mount: bucse-mount.o \
 	destinations/dest.o \
@@ -12,6 +12,7 @@ bucse-mount: bucse-mount.o \
 	encryption/encr.o \
 	encryption/encr_none.o \
 	encryption/encr_aes.o \
+	encryption/encr_aesGcm.o \
 	dynarray.o \
 	filesystem.o \
 	actions.o \
@@ -46,6 +47,7 @@ bucse-mount: bucse-mount.o \
 		encryption/encr.o \
 		encryption/encr_none.o \
 		encryption/encr_aes.o \
+		encryption/encr_aesGcm.o \
 		dynarray.o \
 		filesystem.o \
 		actions.o \
@@ -152,6 +154,12 @@ encryption/encr_aes.o: encryption/encr_aes.c \
 	encryption/encr.h
 	$(CC) -c encryption/encr_aes.c -o encryption/encr_aes.o $(CFLAGS)
 
+encryption/encr_aesGcm.o: encryption/encr_aesGcm.c \
+	log.h \
+	conf.h \
+	encryption/encr.h
+	$(CC) -c encryption/encr_aesGcm.c -o encryption/encr_aesGcm.o $(CFLAGS)
+
 dynarray.o: dynarray.c \
 	log.h \
 	dynarray.h
@@ -209,7 +217,6 @@ operations/operations.o: operations/operations.c \
 	time.h \
 	destinations/dest.h \
 	log.h \
-	conf.h \
 	cache.h \
 	encryption/encr.h
 	$(CC) -c operations/operations.c -o operations/operations.o $(CFLAGS)
@@ -395,7 +402,8 @@ bucse-init: bucse-init.o \
 	destinations/dest_ssh.o \
 	encryption/encr.o \
 	encryption/encr_none.o \
-	encryption/encr_aes.o
+	encryption/encr_aes.o \
+	encryption/encr_aesGcm.o
 	$(CC) -o bucse-init $(CFLAGS) bucse-init.o \
 		conf.o \
 		passphrase.o \
@@ -408,6 +416,7 @@ bucse-init: bucse-init.o \
 		encryption/encr.o \
 		encryption/encr_none.o \
 		encryption/encr_aes.o \
+		encryption/encr_aesGcm.o \
 		$(LIBS)
 
 bucse-init.o: bucse-init.c \
@@ -419,6 +428,32 @@ bucse-init.o: bucse-init.c \
 	encryption/encr.h
 	$(CC) -c bucse-init.c $(CFLAGS)
 
+# test helper: encrypts test data for a repository
+tests/bucseEncrypt: tests/bucseEncrypt.o \
+	conf.o \
+	passphrase.o \
+	log.o \
+	encryption/encr.o \
+	encryption/encr_none.o \
+	encryption/encr_aes.o \
+	encryption/encr_aesGcm.o
+	$(CC) -o tests/bucseEncrypt $(CFLAGS) tests/bucseEncrypt.o \
+		conf.o \
+		passphrase.o \
+		log.o \
+		encryption/encr.o \
+		encryption/encr_none.o \
+		encryption/encr_aes.o \
+		encryption/encr_aesGcm.o \
+		$(LIBS)
+
+tests/bucseEncrypt.o: tests/bucseEncrypt.c \
+	conf.h \
+	log.h \
+	passphrase.h \
+	encryption/encr.h
+	$(CC) -c tests/bucseEncrypt.c -o tests/bucseEncrypt.o $(CFLAGS)
+
 clean:
 	-rm -f bucse-mount bucse-mount.o \
 		destinations/dest.o \
@@ -428,6 +463,7 @@ clean:
 		encryption/encr.o \
 		encryption/encr_none.o \
 		encryption/encr_aes.o \
+		encryption/encr_aesGcm.o \
 		dynarray.o \
 		filesystem.o \
 		actions.o \
@@ -454,4 +490,5 @@ clean:
 		operations/utimens.o \
 		operations/rename.o \
 		operations/init.o \
-		bucse-init bucse-init.o
+		bucse-init bucse-init.o \
+		tests/bucseEncrypt tests/bucseEncrypt.o

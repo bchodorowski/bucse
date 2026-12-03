@@ -24,7 +24,7 @@ os.mkdir(mountpoint)
 try:
     for fileName, broken, expectedError in [
             ("repository.json", b"{\"encryption\": ", "parseRepositoryJsonFile() failed"),
-            ("repository", bucseTests.encryptForRepo(b"{\"time\": "), "parseRepositoryFile() failed")]:
+            ("repository", bucseTests.encryptForRepo(b"{\"time\": ", "repository"), "parseRepositoryFile() failed")]:
         original = bucseTests.readRepoFile(fileName)
         bucseTests.writeRepoFile(fileName, broken)
         try:

@@ -79,7 +79,7 @@ for fileName, blockLen in [("block_ok", BLOCK_SIZE),
                            ("block_large", 2 * BLOCK_SIZE - 64)]:
     blockData = os.urandom(blockLen)
     blockName = hashlib.sha1(blockData).hexdigest()
-    bucseTests.writeRepoFile("storage/%s" % blockName, bucseTests.encryptForRepo(blockData))
+    bucseTests.writeRepoFile("storage/%s" % blockName, bucseTests.encryptForRepo(blockData, "block", blockName))
     name, data = makeAction({
         "time": int(time.time() * 1000000),
         "action": "addFile",
@@ -110,7 +110,7 @@ for fileName, blockData in blockFiles.items():
 
 bucseTests.verifyFailOnError(True, allowedErrors = [
     # the oversized action files
-    "encrAesDecrypt: encrypted data too large for the buffer",
+    "Decrypt: encrypted data too large for the buffer",
     "actionAddedDecryptOneAction: decrypt failed",
     # the tar entry with a wrong size
     "forEveryFileInTar: invalid entry size",

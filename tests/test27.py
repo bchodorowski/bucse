@@ -30,7 +30,7 @@ if ssh:
 
 master, slave = pty.openpty()
 try:
-    subprocess.run(["../bucse-init", "-e", bucseTests.argEncryption]
+    subprocess.run(["../bucse-init"] + bucseTests.initArgs()
         + bucseTests.passphraseArgs() + [repo], check=True)
     os.mkdir(mountpoint)
 

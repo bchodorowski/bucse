@@ -1,4 +1,5 @@
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
@@ -10,8 +11,12 @@
 
 #include "encr.h"
 
-// try to implement something that works like
-// openssl enc -aes-256-cbc -in TODO -md sha1 -iter 1 > TODO.aes
+// The older backend, kept for existing repositories: weak passphrase
+// derivation and no integrity check, see aes-gcm. Compatible with
+// openssl enc -aes-256-cbc -pbkdf2 -md sha1 -iter 1
+
+// a copy of the passphrase, wiped by encrAesClose()
+static char *passphrase = NULL;
 
 // Derives the key and the IV from the passphrase and the salt, like
 // openssl enc -md sha1 -iter 1 does.
@@ -26,9 +31,34 @@ static void deriveKeyIv(const char *pass, const unsigned char *salt,
 	wipeMemory(keyiv, sizeof(keyiv));
 }
 
-int encrAesEncrypt(char *inBuf, size_t inSize, char *outBuf, size_t *outSize, char *pass)
+static int encrAesOpen(struct json_object *repositoryJson, const char *pass)
 {
+	(void) repositoryJson;
+	if (passphrase != NULL || pass == NULL) {
+		return 1;
+	}
+	passphrase = strdup(pass);
+	return passphrase == NULL ? 2 : 0;
+}
+
+static void encrAesClose()
+{
+	if (passphrase != NULL) {
+		wipeMemory(passphrase, strlen(passphrase));
+		free(passphrase);
+		passphrase = NULL;
+	}
+}
+
+static int encrAesEncrypt(EncrType type, const char *name,
+	const char *inBuf, size_t inSize, char *outBuf, size_t *outSize)
+{
+	(void) type;
+	(void) name;
 	EVP_CIPHER_CTX *ctx;
+	if (passphrase == NULL) {
+		return 1;
+	}
 	unsigned char salt[8];
 	// secret (derived from the passphrase): wiped before returning
 	unsigned char key[32];
@@ -57,7 +87,7 @@ int encrAesEncrypt(char *inBuf, size_t inSize, char *outBuf, size_t *outSize, ch
 
 	fclose(f);
 
-	deriveKeyIv(pass, salt, key, iv);
+	deriveKeyIv(passphrase, salt, key, iv);
 
 	outBuf += 16; // make space for Salted__ header
 	*outSize -= 16;
@@ -70,7 +100,7 @@ int encrAesEncrypt(char *inBuf, size_t inSize, char *outBuf, size_t *outSize, ch
 
 	EVP_CIPHER_CTX_set_key_length(ctx, EVP_MAX_KEY_LENGTH);
 
-	if (EVP_EncryptUpdate(ctx, (unsigned char*)outBuf, (int*)outSize, (unsigned char*)inBuf, inSize) != 1) {
+	if (EVP_EncryptUpdate(ctx, (unsigned char*)outBuf, (int*)outSize, (const unsigned char*)inBuf, inSize) != 1) {
 		logPrintf(LOG_ERROR, "encrAesEncrypt: EVP_EncryptUpdate failed\n");
 		result = 5;
 		goto out;
@@ -98,9 +128,15 @@ out:
 	return result;
 }
 
-int encrAesDecrypt(char *inBuf, size_t inSize, char *outBuf, size_t *outSize, char *pass)
+static int encrAesDecrypt(EncrType type, const char *name,
+	const char *inBuf, size_t inSize, char *outBuf, size_t *outSize)
 {
+	(void) type;
+	(void) name;
 	EVP_CIPHER_CTX *ctx;
+	if (passphrase == NULL) {
+		return 1;
+	}
 	unsigned char salt[8];
 	// secret (derived from the passphrase): wiped before returning
 	unsigned char key[32];
@@ -130,7 +166,7 @@ int encrAesDecrypt(char *inBuf, size_t inSize, char *outBuf, size_t *outSize, ch
 		return 6;
 	}
 
-	deriveKeyIv(pass, salt, key, iv);
+	deriveKeyIv(passphrase, salt, key, iv);
 
 	if (EVP_DecryptInit(ctx, EVP_aes_256_cbc(), key, iv) != 1) {
 		logPrintf(LOG_ERROR, "encrAesDecrypt: EVP_DecryptInit failed\n");
@@ -141,7 +177,7 @@ int encrAesDecrypt(char *inBuf, size_t inSize, char *outBuf, size_t *outSize, ch
 	EVP_CIPHER_CTX_set_key_length(ctx, EVP_MAX_KEY_LENGTH);
 
 	int updateLen = 0;
-	if (EVP_DecryptUpdate(ctx, (unsigned char*)outBuf, &updateLen, (unsigned char*)inBuf, (int)inSize) != 1) {
+	if (EVP_DecryptUpdate(ctx, (unsigned char*)outBuf, &updateLen, (const unsigned char*)inBuf, (int)inSize) != 1) {
 		logPrintf(LOG_ERROR, "encrAesDecrypt: EVP_DecryptUpdate failed\n");
 		result = 4;
 		goto out;
@@ -164,12 +200,15 @@ out:
 	return result;
 }
 
-int encrAesNeedsPassphrase()
+static int encrAesNeedsPassphrase()
 {
 	return 1;
 }
 
 Encryption encryptionAes = {
+	.create = encrAesOpen,
+	.open = encrAesOpen,
+	.close = encrAesClose,
 	.encrypt = encrAesEncrypt,
 	.decrypt = encrAesDecrypt,
 	.needsPassphrase = encrAesNeedsPassphrase

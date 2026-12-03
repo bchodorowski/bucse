@@ -85,7 +85,7 @@ def runOnPty(args, prompts):
 
 
 def init(args, stdin = subprocess.DEVNULL):
-    p = subprocess.run(["../bucse-init", "-e", bucseTests.argEncryption] + args + [repo],
+    p = subprocess.run(["../bucse-init"] + bucseTests.initArgs() + args + [repo],
         stdin=stdin, capture_output=True, timeout=60)
     return p.returncode, (p.stdout + p.stderr).decode("utf-8", errors="replace")
 
@@ -122,7 +122,7 @@ try:
         assert "no passphrase on stdin" in out, out
 
         # the two typed passphrases don't match: no repository
-        code, out = runOnPty(["../bucse-init", "-e", bucseTests.argEncryption, repo],
+        code, out = runOnPty(["../bucse-init"] + bucseTests.initArgs() + [repo],
             [("Passphrase: ", passphrase + "\n"),
              ("Repeat the passphrase: ", passphrase + "x\n")])
         assert code != 0, out
@@ -131,14 +131,14 @@ try:
 
         # matching ones: the repository is created with that passphrase
         # (mounted with it below)
-        code, out = runOnPty(["../bucse-init", "-e", bucseTests.argEncryption, repo],
+        code, out = runOnPty(["../bucse-init"] + bucseTests.initArgs() + [repo],
             [("Passphrase: ", passphrase + "\n"),
              ("Repeat the passphrase: ", passphrase + "\n")])
         assert code == 0, out
         assert passphrase not in out, "echo was on: %r" % out
     else:
         # no prompt for the none backend
-        code, out = runOnPty(["../bucse-init", "-e", bucseTests.argEncryption, repo], [])
+        code, out = runOnPty(["../bucse-init"] + bucseTests.initArgs() + [repo], [])
         assert code == 0, out
         assert "Passphrase" not in out, out
     bucseTests.removeRepo()
@@ -256,14 +256,14 @@ try:
                 (["-P", tmpFile("empty", "")], "no passphrase in"),
                 # only the first line counts
                 (["-P", tmpFile("emptyLine", "\n" + passphrase + "\n")], "no passphrase in"),
-                (["-P", tmpFile("wrong", passphrase + "x\n")], "Is the passphrase correct?"),
+                (["-P", tmpFile("wrong", passphrase + "x\n")], bucseTests.wrongPassphraseError()),
                 (["-P", tmpFile("tooLong", tooLong + "\n")], "longer than 1023 bytes"),
                 # stdin is /dev/null
                 (["-P", "-"], "no passphrase on stdin")]:
             mountFails(args, expectedError)
 
         # 1023 bytes is the longest allowed: it's read (and wrong)
-        mountFails(["-P", tmpFile("longest", "x" * 1023)], "Is the passphrase correct?")
+        mountFails(["-P", tmpFile("longest", "x" * 1023)], bucseTests.wrongPassphraseError())
 finally:
     subprocess.run(["umount", mountpoint], stderr=subprocess.DEVNULL)
     os.rmdir(mountpoint)

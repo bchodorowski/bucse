@@ -55,6 +55,7 @@ bucseTests.verifyFailOnError(True, allowedErrors = [
     # the partial files are rejected
     "parseAction: json_tokener_parse_ex()",
     "encrAesDecrypt: EVP_DecryptFinal failed",
+    "encrAesGcmDecrypt: authentication failed",
     "actionAddedDecryptOneAction: decrypt failed",
     "forEveryFileInTar: no end-of-archive marker",
     "actionAddedDecrypt: tar file handling failed",

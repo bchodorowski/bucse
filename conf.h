@@ -12,6 +12,9 @@ struct bucse_config {
 	int noWatch;
 	// the time of a historic snapshot (see parseUtcTime()), or NULL
 	char *snapshot;
+	// bucse-init --scrypt-n: the scrypt cost of a new aes-gcm repository, 0
+	// for the default
+	long scryptN;
 };
 
 extern struct bucse_config conf;

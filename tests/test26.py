@@ -1,8 +1,8 @@
 #!/bin/python3
 
 # bucse-init fails (non-zero exit code) without a repository argument, with an
-# option that is missing its argument (and says so), and when it can't create
-# the repository.
+# option that is missing its argument (and says so), with an invalid
+# --scrypt-n, and when it can't create the repository.
 
 import bucseTests
 import subprocess
@@ -40,13 +40,22 @@ try:
     assert code != 0, out
     assert "Unknown option `-x'" in out, out
 
+    # an invalid scrypt cost: not a number, or not a power of 2 in range
+    if bucseTests.argEncryption == "aes-gcm":
+        for n in ["abc", "1000", "512", str(1 << 21)]:
+            code, out = init(["-e", "aes-gcm", "--scrypt-n=" + n]
+                + bucseTests.passphraseArgs() + [repo])
+            assert code != 0, (n, out)
+            assert "scrypt" in out, (n, out)
+        bucseTests.removeRepo()
+
     # a repository that can be created
-    code, out = init(["-e", bucseTests.argEncryption]
+    code, out = init(bucseTests.initArgs()
         + bucseTests.passphraseArgs() + [repo])
     assert code == 0, out
 
     # the same repository again: it already exists
-    code, out = init(["-e", bucseTests.argEncryption]
+    code, out = init(bucseTests.initArgs()
         + bucseTests.passphraseArgs() + [repo])
     assert code != 0, out
 finally:

@@ -69,7 +69,7 @@ def addRemoteAction(name, actionType, actionTime, content = [], size = 0, blockS
 # a block of another client
 remoteData = b"S" * 1000
 remoteBlock = hashlib.sha1(b"test19 block %d" % bucseTests.pid).hexdigest()
-bucseTests.writeRepoFile("storage/%s" % remoteBlock, bucseTests.encryptForRepo(remoteData))
+bucseTests.writeRepoFile("storage/%s" % remoteBlock, bucseTests.encryptForRepo(remoteData, "block", remoteBlock))
 
 # files and directories in the repository
 writeFile("edited", b"A" * 1000)

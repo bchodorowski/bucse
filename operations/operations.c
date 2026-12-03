@@ -14,7 +14,6 @@
 #include "../destinations/dest.h"
 #include "../encryption/encr.h"
 #include "../log.h"
-#include "../conf.h"
 #include "../cache.h"
 
 #include "operations.h"
@@ -126,9 +125,8 @@ int encryptAndAddActionFiles(Action** newActions, size_t count)
 		free(jsonData);
 		return -3;
 	}
-	int result = encryption->encrypt(jsonData, strlen(jsonData),
-		encryptedBuf, &encryptedBufLen,
-		conf.passphrase);
+	int result = encryption->encrypt(EncrAction, NULL, jsonData, strlen(jsonData),
+		encryptedBuf, &encryptedBufLen);
 
 	if (result != 0) {
 		logPrintf(LOG_ERROR, "encryptAndAddActionFile: encrypt failed: %d\n", result);
@@ -230,9 +228,8 @@ static int fetchBlock(const char* block, size_t maxBlockSize,
 		free(encryptedBuf);
 		return 6;
 	}
-	res = encryption->decrypt(encryptedBuf, encryptedBufSize,
-			decryptedBuf, &decryptedBufSize,
-			conf.passphrase);
+	res = encryption->decrypt(EncrBlock, block, encryptedBuf, encryptedBufSize,
+			decryptedBuf, &decryptedBufSize);
 	free(encryptedBuf);
 	if (res != 0) {
 		logPrintf(LOG_ERROR, "decryptBlock: decrypt failed: %d\n", res);

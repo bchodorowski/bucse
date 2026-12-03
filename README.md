@@ -11,7 +11,7 @@ a server or in a cloud without giving data access to anyone else
 ## Debian
 ```
 # install requirements
-sudo apt install build-essential pkg-config libfuse3-dev libjson-c-dev libssh-dev libarchive-dev
+sudo apt install build-essential pkg-config libfuse3-dev libjson-c-dev libssh-dev libarchive-dev libssl-dev
 # build
 make
 ```

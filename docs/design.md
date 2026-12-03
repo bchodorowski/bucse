@@ -18,45 +18,46 @@ Ranked: when goals conflict, the higher one wins.
 
 ## Core concepts (glossary)
 
-- **Repository** — a directory containing encrypted data in the bucse
+- **Repository** - a directory containing encrypted data in the bucse
   format, mounted with `bucse-mount`.
-- **Destination** — a storage backend that gives access to a repository in
+- **Destination** - a storage backend that gives access to a repository in
   a specific way, e.g. local, ssh.
-- **Action** — an operation the user performs on their files that needs to
+- **Action** - an operation the user performs on their files that needs to
   be saved in the repository, e.g. create file, edit file, delete file,
   create directory, set times.
-- **Action file** — a file in the `$repository/actions/` directory that
+- **Action file** - a file in the `$repository/actions/` directory that
   holds a JSON array of actions. Usually it holds one, but it can hold
   several, which every client applies together: an operation that must
   never be seen half done (a rename of a file, RENAME_EXCHANGE) writes all
   of its actions in one file. Each action in the array is handled on its own (sorted,
   deduplicated, applied or rejected), as if it came from a file of its own.
-- **actionsPending** — an in-memory dynamic array of actions, either just
+- **actionsPending** - an in-memory dynamic array of actions, either just
   performed by the user or just read from action files. They are sorted by
   time (actions with the same time, e.g. the two actions of a rename, by
   their other fields, so every client applies them in the same order and
   identical ones are adjacent), deduplicated, executed (handling
   out-of-order actions, see below) and moved to the `actions` dynamic array.
-- **Action time** — a new local action gets the current time, but always
+- **Action time** - a new local action gets the current time, but always
   later than every action already applied (a Lamport clock), so it is
   ordered after everything the client has seen, even if the client's clock
   steps back or another client's clock is ahead. Actions of clients that
   haven't seen each other keep an arbitrary but consistent order. A client
   whose clock is far ahead pushes the times (and mtimes, unless set
   explicitly, see "Times") of everyone's later actions after its own.
-- **Packing (tar) of actions** — an optimisation: many action files are
+- **Packing (tar) of actions** - an optimisation: many action files are
   packed into one tar file, so they can be handled as one big pack instead
   of one by one.
-- **Encryption backend** — the encryption method of a repository: `aes` or
-  `none`.
-- **Cache** — a simple, generic mechanism that keeps data in memory to
+- **Encryption backend** - the encryption method of a repository:
+  `aes-gcm` (the default), `aes` (older and weaker, kept for existing
+  repositories) or `none`. See "Encryption".
+- **Cache** - a simple, generic mechanism that keeps data in memory to
   speed things up.
 
 ## Architecture in brief
 
-- `bucse-init` — the program that initialises a repository.
-- `bucse-mount` — the program that mounts a repository.
-- `bucse-archive REPOSITORY` — a maintenance tool that packs the action
+- `bucse-init` - the program that initialises a repository.
+- `bucse-mount` - the program that mounts a repository.
+- `bucse-archive REPOSITORY` - a maintenance tool that packs the action
   files of a repository (a local path, `file://` or `ssh://`, as for
   `bucse-mount -r`) into one tar file and removes them. Only files last
   modified more than 5 minutes ago are packed, since a newer one may still be
@@ -67,23 +68,25 @@ Ranked: when goals conflict, the higher one wins.
   file, they are dropped as duplicates (found by their contents, not by the
   file name), and a file removed after it listed the directory is skipped.
   For `ssh://` it runs itself on the remote host through ssh.
-- `operations/` — FUSE callbacks.
-- `destinations/` — storage backends. How new action files are found is
+- `operations/` - FUSE callbacks.
+- `destinations/` - storage backends. How new action files are found is
   shared (`destinations/actionFiles.c`, its tick is called about once a
   second); each destination only lists the actions directory, reads an
   action file, and, if it can, watches the directory (see "Finding new
   action files").
-- `encryption/` — encryption backends.
+- `encryption/` - encryption backends.
 
 ## Repository layout
 
 A repository is a directory with the following contents:
 
-- `actions/` — encrypted action files.
-- `storage/` — encrypted data blocks.
-- `repository.json` — basic information about the repository, such as its
-  name, and the encryption backend it uses. This file is never encrypted.
-- `repository` — an encrypted file with metadata about the whole
+- `actions/` - encrypted action files.
+- `storage/` - encrypted data blocks.
+- `repository.json` - basic information about the repository, such as its
+  name, the encryption backend it uses, and for `aes-gcm` the scrypt
+  parameters and the wrapped master key (see "Encryption"). This file is
+  never encrypted.
+- `repository` - an encrypted file with metadata about the whole
   repository. For now it only contains the repository creation time.
 
 ## Invariants and assumptions
@@ -128,6 +131,74 @@ warning: a command line can be read by every local user from
 parsing, both programs zero the passphrase in their original argv, so it's
 visible only until then (on Linux; other systems may keep their own copy).
 
+bucse-mount wipes the passphrase once the encryption backend is opened:
+`aes-gcm` keeps only the master key (`mlock()`ed, if allowed), `aes` its own
+copy of the passphrase, which it needs for every object.
+
+## Encryption
+
+### aes-gcm
+
+```
+passphrase --scrypt(salt, N, r, p)--> KEK            (once per mount)
+KEK --AES-256-GCM--> master key (32 random bytes, made by bucse-init)
+master key --HKDF-SHA256(object salt)--> object key   (per object)
+object key --AES-256-GCM(nonce 0, AAD)--> object
+```
+
+`repository.json` holds what is needed to get the master key; it isn't
+secret:
+
+```json
+"encryption": "aes-gcm",
+"kdf": { "type": "scrypt", "salt": "<32 bytes, hex>", "N": 131072, "r": 8, "p": 1 },
+"wrappedKey": "<60 bytes, hex>"
+```
+
+- **KEK** = scrypt(passphrase, salt, N, r, p), 32 bytes. bucse-init uses
+  N = 2^17, r = 8, p = 1 (128 MiB, about 0.5 s; `--scrypt-n` sets N, the
+  tests use 1024). The parameters come from the untrusted server, so
+  bucse-mount refuses N that isn't a power of 2 from 2^10 to 2^20, r over 32,
+  p over 16, or 128*N*r over 1 GiB. Weaker parameters give the server
+  nothing: the KEK changes and the unwrap fails.
+- **wrappedKey** = nonce (12, random) | AES-256-GCM(KEK, nonce, master key)
+  | tag (16), with the AAD `bucse-aes-gcm-v1 wrapped key`. A failed tag
+  check means a wrong passphrase (or a modified repository.json), and
+  bucse-mount says so.
+- **Objects** (action files, tar entries, storage blocks, `repository`):
+  `"bucseGC1"` (8) | salt (32, random) | ciphertext (as long as the
+  plaintext) | tag (16), 56 bytes of overhead. The object key is
+  HKDF-SHA256(master key, salt, info `bucse-aes-gcm-v1 object key`). Every
+  object has its own key, so the nonce is fixed (12 zero bytes), and GCM's
+  limit of about 2^32 random nonces per key doesn't apply.
+- **AAD** says what the object is, so that the server can't pass one off
+  as another: `bucse-aes-gcm-v1 repository`, `bucse-aes-gcm-v1 action`, or
+  `bucse-aes-gcm-v1 block NAME` with the storage file name. A block's place
+  in a file is protected by the action, which lists its blocks in order.
+  Action file names aren't bound: actions are deduplicated by their
+  contents anyway, and a renamed one changes nothing.
+
+Any modified, truncated, swapped or misplaced object fails the tag check and
+is rejected (a read of a block gives `EIO`). What encryption can't detect:
+the server deleting or withholding files, or serving an older state of the
+repository; and metadata, such as the number, sizes (exact) and times of
+objects. Changing the passphrase would mean only rewriting `wrappedKey`
+(not implemented yet); it doesn't lock out someone who knew the old one and
+kept the master key.
+
+Only OpenSSL >= 1.1.0 is needed (`EVP_PBE_scrypt`, HKDF, AES-GCM).
+
+### aes
+
+`"Salted__"` | salt (8) | AES-256-CBC, with key and IV from
+PBKDF2-HMAC-SHA1(passphrase, salt, 1 iteration), as `openssl enc
+-aes-256-cbc -pbkdf2 -md sha1 -iter 1`. It is kept so existing repositories
+can still be read, but new ones shouldn't use it: one iteration makes
+guessing the passphrase from any file cheap, and there's no integrity check,
+so the server can modify blocks, swap them, or copy a block whose content is
+a valid action into `actions/`, where it is applied. A repository can't be
+converted: mount it and a new `aes-gcm` repository, and copy the files.
+
 ## Durability
 
 A crash or a network failure must not leave the repository in an
@@ -137,12 +208,12 @@ inconsistent state. This rests on two rules:
   action file is a JSON document (encrypted, unless the `none` backend is
   used). A truncated file is never valid: the document is a single JSON
   array, and any prefix of it lacks the closing `]`, so it is not valid
-  JSON. Decryption alone doesn't guarantee this: `aes` is AES-CBC, and a
-  file cut off at a 16-byte block boundary can pass the padding check by
-  chance, but it then decrypts to a prefix of the plaintext, which the JSON
-  parser rejects (the same holds for the `repository` file, a single JSON
-  object). This protects against accidental truncation only, not against a
-  server that modifies files on purpose (`aes` has no integrity check). A
+  JSON. With `aes-gcm`, a truncated file also fails the tag check. With
+  `aes` (AES-CBC), a file cut off at a 16-byte block boundary can pass the
+  padding check by chance, but it then decrypts to a prefix of the
+  plaintext, which the JSON parser rejects (the same holds for the
+  `repository` file, a single JSON object); this protects against accidental
+  truncation only, not against a server that modifies files on purpose. A
   truncated file is rejected as a whole, so a half-written action is never
   applied. A rejected file, or one that can't
   be read, is not marked as handled: bucse-mount reads it again every

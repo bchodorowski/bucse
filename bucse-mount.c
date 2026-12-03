@@ -72,8 +72,6 @@ static void recursivelyFreeFilesystem(FilesystemDir* dir) {
 
 extern Destination destinationLocal;
 extern Destination destinationSsh;
-extern Encryption encryptionNone;
-extern Encryption encryptionAes;
 
 Destination *destination;
 Encryption *encryption;
@@ -93,10 +91,9 @@ static int actionAddedDecryptOneAction(char* actionName, char* buf, size_t size)
 		return ACTION_FILE_NO_MEMORY;
 	}
 
-	int result = encryption->decrypt(buf, size,
-		decryptedBuf, &decryptedBufLen,
-		conf.passphrase);
-	
+	int result = encryption->decrypt(EncrAction, NULL, buf, size,
+		decryptedBuf, &decryptedBufLen);
+
 	if (result != 0) {
 		logPrintf(LOG_ERROR, "actionAddedDecryptOneAction: decrypt failed: %d\n", result);
 		free(decryptedBuf);
@@ -380,7 +377,8 @@ out1:
 }
 
 #define MAX_REPOSITORY_JSON_LEN (1024 * 1024)
-int parseRepositoryJsonFile() {
+// Sets encryption; the caller opens it with *repositoryJsonPtr and puts it.
+int parseRepositoryJsonFile(json_object** repositoryJsonPtr) {
 	char* repositoryJsonFileContents = malloc(MAX_REPOSITORY_JSON_LEN);
 	if (repositoryJsonFileContents == NULL) {
 		logPrintf(LOG_ERROR, "malloc(): %s\n", strerror(errno));
@@ -421,19 +419,13 @@ int parseRepositoryJsonFile() {
 		return 5;
 	}
 
-	const char* encryptionFieldStr = json_object_get_string(encryptionField);
-
-	if (strcmp(encryptionFieldStr, "none") == 0) {
-		encryption = &encryptionNone;
-	} else if (strcmp(encryptionFieldStr, "aes") == 0) {
-		encryption = &encryptionAes;
-	} else {
-		logPrintf(LOG_ERROR, "Unsupported encryption: %s\n", encryptionFieldStr);
+	encryption = getEncryptionByName(json_object_get_string(encryptionField));
+	if (encryption == NULL) {
 		json_object_put(repositoryJson);
 		return 6;
 	}
 
-	json_object_put(repositoryJson);
+	*repositoryJsonPtr = repositoryJson;
 	return 0;
 }
 
@@ -463,10 +455,10 @@ int parseRepositoryFile() {
 		return 3;
 	}
 
-	int result = encryption->decrypt(repositoryFileContents, repositoryFileLen,
-		decryptedBuf, &decryptedBufLen,
-		conf.passphrase);
-	
+	int result = encryption->decrypt(EncrRepository, NULL,
+		repositoryFileContents, repositoryFileLen,
+		decryptedBuf, &decryptedBufLen);
+
 	if (result != 0) {
 		logPrintf(LOG_ERROR, "parseRepositoryFile: decrypt failed: %d\n", result);
 
@@ -668,7 +660,8 @@ int main(int argc, char** argv)
 	destination->setCallbackFlushActionsAdded(&applyActionsAdded);
 	actionFilesSetTreeMutex(&bucseMutex);
 
-	if (parseRepositoryJsonFile() != 0) {
+	json_object* repositoryJson = NULL;
+	if (parseRepositoryJsonFile(&repositoryJson) != 0) {
 		logPrintf(LOG_ERROR, "parseRepositoryJsonFile() failed\n");
 
 		cacheCleanup();
@@ -690,6 +683,7 @@ int main(int argc, char** argv)
 		if (conf.passphrase == NULL) {
 			logPrintf(LOG_ERROR, "Encryption needs a passphrase\n");
 
+			json_object_put(repositoryJson);
 			cacheCleanup();
 			recursivelyFreeFilesystem(root);
 			destination->shutdown();
@@ -700,6 +694,27 @@ int main(int argc, char** argv)
 		}
 	}
 
+	err = encryption->open(repositoryJson, conf.passphrase);
+	json_object_put(repositoryJson);
+	// not needed any more: the backend keeps what it needs
+	if (conf.passphrase != NULL) {
+		wipeMemory(conf.passphrase, strlen(conf.passphrase));
+		free(conf.passphrase);
+		conf.passphrase = NULL;
+	}
+	if (err != 0) {
+		logPrintf(LOG_ERROR, "opening the encryption failed: %d\n", err);
+
+		encryption->close();
+		cacheCleanup();
+		recursivelyFreeFilesystem(root);
+		destination->shutdown();
+		actionsCleanup();
+		fuse_opt_free_args(&args);
+		confCleanup();
+		return 9;
+	}
+
 	err = parseRepositoryFile();
 	if (err != 0) {
 		logPrintf(LOG_ERROR, "parseRepositoryFile() failed\n");
@@ -707,6 +722,7 @@ int main(int argc, char** argv)
 			logPrintf(LOG_ERROR, "Is the passphrase correct?\n");
 		}
 
+		encryption->close();
 		cacheCleanup();
 		recursivelyFreeFilesystem(root);
 		destination->shutdown();
@@ -737,6 +753,7 @@ int main(int argc, char** argv)
 	recursivelyFreeFilesystem(root);
 	cacheCleanup();
 	destination->shutdown();
+	encryption->close();
 
 	actionsCleanup();
 

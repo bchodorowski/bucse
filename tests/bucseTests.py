@@ -68,7 +68,7 @@ def parseArgs():
     parser.add_argument("--repo-path", "-r",
         help="Path where the repository will be placed.")
     parser.add_argument("--encryption", "-e",
-        help="Encryption to be used. \"none\" or \"aes\".")
+        help="Encryption to be used. \"none\", \"aes\" or \"aes-gcm\".")
     parser.add_argument("--passphrase", "-p",
         help="Passphrase to be used.")
     args = parser.parse_args()
@@ -84,6 +84,21 @@ def parseArgs():
         argEncryption = args.encryption
     if args.passphrase:
         argPassphrase = args.passphrase
+
+
+# bucse-init arguments for the encryption: aes-gcm repositories with a low
+# scrypt cost, since the default takes long under valgrind
+def initArgs():
+    if argEncryption == "aes-gcm":
+        return ["-e", argEncryption, "--scrypt-n=1024"]
+    return ["-e", argEncryption]
+
+
+# What bucse-mount logs when the passphrase is wrong
+def wrongPassphraseError():
+    if argEncryption == "aes-gcm":
+        return "the passphrase is wrong"
+    return "Is the passphrase correct?"
 
 
 # bucse-init / bucse-mount arguments that give them the passphrase: a file
@@ -171,7 +186,7 @@ def mountDirs(extraArgs = []):
         sshArgs, repoPath = ssh
         subprocess.run(sshArgs + ["mkdir -p %s" % remoteShellPath(repoPath)], check=True)
 
-    p = subprocess.run(["../bucse-init", "-e", argEncryption] + passphraseArgs() + ["%s/test_%d_repo" % (argRepoPath, pid)])
+    p = subprocess.run(["../bucse-init"] + initArgs() + passphraseArgs() + ["%s/test_%d_repo" % (argRepoPath, pid)])
     p.check_returncode()
 
     # check for new action files every second (the default is 10), so that
@@ -637,11 +652,23 @@ def deleteRepoFile(relPath):
             os.remove(path)
 
 
-# Encrypts data the way the repository's encryption backend does. The aes
-# backend is compatible with `openssl enc`, see encryption/encr_aes.c.
-def encryptForRepo(data):
+# Encrypts data the way the repository's encryption backend does. type:
+# "action", "repository" or "block" (name: its storage file name). The aes
+# backend is compatible with `openssl enc` (see encryption/encr_aes.c), which
+# checks it independently; aes-gcm uses bucseEncrypt, built from bucse's code.
+def encryptForRepo(data, type = "action", name = None):
     if argEncryption == "none":
         return data
+    if argEncryption == "aes-gcm":
+        repositoryJson = "tmp/repository_%d.json" % pid
+        if "repository_%d.json" % pid not in tmpFiles:
+            with open(repositoryJson, "wb") as f:
+                f.write(readRepoFile("repository.json"))
+            tmpFiles.append("repository_%d.json" % pid)
+        p = subprocess.run(["./bucseEncrypt", repositoryJson, passphraseArgs()[1], type]
+                           + ([name] if name else []),
+                           input=data, capture_output=True, check=True)
+        return p.stdout
     if argEncryption == "aes":
         p = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-md", "sha1", "-iter", "1",
                             "-pass", "env:BUCSE_TEST_PASSPHRASE"],

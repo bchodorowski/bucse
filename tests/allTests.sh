@@ -1,7 +1,7 @@
 #!/bin/sh
 #
-# Runs the tests for every combination of encryption backend (none, aes) and
-# destination (local, and ssh when BUCSE_TEST_SSH is set).
+# Runs the tests for every combination of encryption backend (none, aes,
+# aes-gcm) and destination (local, and ssh when BUCSE_TEST_SSH is set).
 #
 # Usage: ./allTests.sh [--no-valgrind] [--valgrind] [--single-thread] [--stress] [test...]
 #   --no-valgrind    run bucse-mount without valgrind (faster, no memory checks)
@@ -14,7 +14,8 @@
 #   BUCSE_TEST_SSH         also test the ssh destination, with repositories
 #                          created under this address, e.g.
 #                          ssh://localhost/~/bucseTests
-#   BUCSE_TEST_PASSPHRASE  passphrase for aes repositories (default: 12345)
+#   BUCSE_TEST_PASSPHRASE  passphrase for aes and aes-gcm repositories
+#                          (default: 12345)
 #
 # The output of every run is kept in logs/<test>_<encryption>_<destination>.log.
 # A failed run is cleaned up (unmounted, its directories and repository
@@ -141,7 +142,7 @@ for destination in $DESTINATIONS; do
 	else
 		repoPath="."
 	fi
-	for encryption in none aes; do
+	for encryption in none aes aes-gcm; do
 		for test in $TESTS; do
 			name="${test%.py}_${encryption}_${destination}"
 			log="logs/$name.log"

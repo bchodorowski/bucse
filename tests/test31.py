@@ -88,7 +88,7 @@ try:
     if needsPassphrase:
         # typed input that isn't accepted: (input, expected error)
         for typed, expectedError in [
-                (bucseTests.argPassphrase + "wrong\n", "Is the passphrase correct?"),
+                (bucseTests.argPassphrase + "wrong\n", bucseTests.wrongPassphraseError()),
                 ("\n", "Encryption needs a passphrase"),
                 ("\x04", "Encryption needs a passphrase")]:
             p, master, output = startOnPty()

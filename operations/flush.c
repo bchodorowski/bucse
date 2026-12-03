@@ -277,15 +277,16 @@ static int writeBlock(FilesystemFile* file, const FlushPlan* plan, int i,
 	if (writeSize > blockSize) {
 		writeSize = blockSize;
 	}
-	size_t encryptedSize = getMaxEncryptedBlockSize(blockSize);
-	int res = encryption->encrypt(decrypted, writeSize, encrypted, &encryptedSize,
-		conf.passphrase);
-	if (res != 0) {
-		logPrintf(LOG_ERROR, "flushFile: encrypt failed: %d\n", res);
-		return 1;
-	}
+	// the name first: aes-gcm binds the block to it
 	if (getRandomStorageFileName(name) != 0) {
 		logPrintf(LOG_ERROR, "flushFile: getRandomStorageFileName failed\n");
+		return 1;
+	}
+	size_t encryptedSize = getMaxEncryptedBlockSize(blockSize);
+	int res = encryption->encrypt(EncrBlock, name, decrypted, writeSize,
+		encrypted, &encryptedSize);
+	if (res != 0) {
+		logPrintf(LOG_ERROR, "flushFile: encrypt failed: %d\n", res);
 		return 1;
 	}
 	res = destination->putStorageFile(name, encrypted, encryptedSize);

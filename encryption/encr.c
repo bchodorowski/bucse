@@ -8,6 +8,7 @@
 
 extern Encryption encryptionNone;
 extern Encryption encryptionAes;
+extern Encryption encryptionAesGcm;
 
 size_t getMaxEncryptedBlockSize(size_t blockSize)
 {
@@ -18,14 +19,16 @@ size_t getMaxEncryptedBlockSize(size_t blockSize)
 	return blockSize;
 }
 
-Encryption* getEncryptionByName(char* name)
+Encryption* getEncryptionByName(const char* name)
 {
-	if (name == NULL || strcmp(name, "none") == 0) {
+	if (strcmp(name, "none") == 0) {
 		return &encryptionNone;
 	} else if (strcmp(name, "aes") == 0) {
 		return &encryptionAes;
+	} else if (strcmp(name, "aes-gcm") == 0) {
+		return &encryptionAesGcm;
 	} else {
-		logPrintf(LOG_ERROR, "getEncryptionByName: unsupported encryption: %s\n", name);
+		logPrintf(LOG_ERROR, "Unsupported encryption: %s\n", name);
 		return NULL;
 	}
 }

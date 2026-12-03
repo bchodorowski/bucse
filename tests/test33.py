@@ -48,7 +48,7 @@ def writeAction(actionType, path, content, size, blockSize):
 
 def writeBlock(blockData):
     blockName = hashlib.sha1(blockData).hexdigest()
-    bucseTests.writeRepoFile("storage/%s" % blockName, bucseTests.encryptForRepo(blockData))
+    bucseTests.writeRepoFile("storage/%s" % blockName, bucseTests.encryptForRepo(blockData, "block", blockName))
     return blockName
 
 

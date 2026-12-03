@@ -27,56 +27,9 @@
 Destination *destination;
 Encryption *encryption;
 
-static int initRepo(char* repository, char* passphrase, char* encryptionStr,
-	char* name, char* comment)
+// the encrypted repository file
+static int writeRepositoryFile()
 {
-	char* realPath = NULL;
-	getDestinationByPathPrefix(&destination, &realPath, repository);
-	int err = destination->init(realPath);
-	free(realPath);
-	if (err != 0)
-	{
-		logPrintf(LOG_ERROR, "destination->init(): %d\n", err);
-		return 1;
-	}
-	err = destination->createDirs();
-	if (err != 0)
-	{
-		logPrintf(LOG_ERROR, "destination->createDirs(): %d\n", err);
-		return 2;
-	}
-
-	// save new repository.json
-	json_object* jsonRepositoryJson = json_object_new_object();
-	if (!jsonRepositoryJson) {
-		// TODO: remove dir?
-		return 3;
-	}
-	json_object_object_add(jsonRepositoryJson,
-		"name", json_object_new_string(name ? name : "unnamed"));
-	json_object_object_add(jsonRepositoryJson,
-		"comment", json_object_new_string(comment ? comment : ""));
-	json_object_object_add(jsonRepositoryJson,
-		"encryption", json_object_new_string(
-			encryptionStr ? encryptionStr : "none"));
-
-	char* jsonData = (char*)json_object_to_json_string_ext(
-		jsonRepositoryJson, JSON_C_TO_STRING_PRETTY);
-	if (jsonData == NULL) {
-		logPrintf(LOG_ERROR, "initRepo: json_object_to_json_string_ext() failed\n");
-		json_object_put(jsonRepositoryJson);
-		return 3;
-	}
-
-	err = destination->putRepositoryJsonFile(jsonData, strlen(jsonData));
-	json_object_put(jsonRepositoryJson);
-	if (err != 0) {
-		logPrintf(LOG_ERROR, "initRepo: destination->putRepositoryJsonFile(): %d\n", err);
-		return 3;
-	}
-
-	// save new repository
-
 	json_object* jsonRepository = json_object_new_object();
 	if (!jsonRepository) {
 		// TODO: remove dir?
@@ -104,9 +57,9 @@ static int initRepo(char* repository, char* passphrase, char* encryptionStr,
 	size_t encryptedBufSize = maxEncryptedBufSize;
 
 	// encrypt
-	int res = encryption->encrypt(repositoryData, strlen(repositoryData),
-		encryptedBuf, &encryptedBufSize,
-		passphrase);
+	int res = encryption->encrypt(EncrRepository, NULL,
+		repositoryData, strlen(repositoryData),
+		encryptedBuf, &encryptedBufSize);
 	if (res != 0) {
 		logPrintf(LOG_ERROR, "initRepo: encrypt failed: %d\n", res);
 		json_object_put(jsonRepository);
@@ -128,15 +81,80 @@ static int initRepo(char* repository, char* passphrase, char* encryptionStr,
 	return 0;
 }
 
+static int initRepo(char* repository, char* passphrase, char* encryptionStr,
+	char* name, char* comment)
+{
+	// repository.json, with the encryption keys created first, so that
+	// nothing is written if that fails
+	json_object* jsonRepositoryJson = json_object_new_object();
+	if (!jsonRepositoryJson) {
+		return 3;
+	}
+	json_object_object_add(jsonRepositoryJson,
+		"name", json_object_new_string(name ? name : "unnamed"));
+	json_object_object_add(jsonRepositoryJson,
+		"comment", json_object_new_string(comment ? comment : ""));
+	json_object_object_add(jsonRepositoryJson,
+		"encryption", json_object_new_string(encryptionStr));
+	// e.g. the wrapped key of aes-gcm
+	int err = encryption->create(jsonRepositoryJson, passphrase);
+	if (err != 0) {
+		logPrintf(LOG_ERROR, "initRepo: creating the encryption keys failed: %d\n", err);
+		json_object_put(jsonRepositoryJson);
+		return 3;
+	}
+
+	char* realPath = NULL;
+	getDestinationByPathPrefix(&destination, &realPath, repository);
+	err = destination->init(realPath);
+	free(realPath);
+	if (err == 0) {
+		err = destination->createDirs();
+		if (err != 0) {
+			logPrintf(LOG_ERROR, "destination->createDirs(): %d\n", err);
+		}
+	} else {
+		logPrintf(LOG_ERROR, "destination->init(): %d\n", err);
+	}
+	if (err != 0) {
+		json_object_put(jsonRepositoryJson);
+		encryption->close();
+		return 1;
+	}
+
+	char* jsonData = (char*)json_object_to_json_string_ext(
+		jsonRepositoryJson, JSON_C_TO_STRING_PRETTY);
+	if (jsonData == NULL) {
+		logPrintf(LOG_ERROR, "initRepo: json_object_to_json_string_ext() failed\n");
+		json_object_put(jsonRepositoryJson);
+		encryption->close();
+		return 3;
+	}
+
+	err = destination->putRepositoryJsonFile(jsonData, strlen(jsonData));
+	json_object_put(jsonRepositoryJson);
+	if (err != 0) {
+		logPrintf(LOG_ERROR, "initRepo: destination->putRepositoryJsonFile(): %d\n", err);
+		encryption->close();
+		return 3;
+	}
+
+	int res = writeRepositoryFile();
+	encryption->close();
+	return res;
+}
+
 int main(int argc, char *argv[])
 {
-	char *encryptionStr = NULL;
+	char *encryptionStr = "aes-gcm";
 	char *name = NULL;
 	char *comment = NULL;
 	int ret = 0;
 
 	static struct option longOptions[] = {
 		{"passphrase-file", required_argument, NULL, 'P'},
+		// long only
+		{"scrypt-n", required_argument, NULL, 'N'},
 		{NULL, 0, NULL, 0}
 	};
 
@@ -167,7 +185,13 @@ int main(int argc, char *argv[])
 						"    -p STRING              target repository passphrase; insecure:\n"
 						"                           other local users can see it, and it stays\n"
 						"                           in the shell history\n"
-						"    -e STRING              encryption, can be 'none' or 'aes'\n"
+						"    -e STRING              encryption: 'aes-gcm' (the default), 'none',\n"
+						"                           or 'aes' (older and weaker, only for\n"
+						"                           compatibility)\n"
+						"    --scrypt-n=N           aes-gcm: scrypt cost N, a power of 2 from 1024\n"
+						"                           to 1048576 (default 131072: 128 MiB, about\n"
+						"                           0.5 s per mount); lower is faster but makes\n"
+						"                           guessing the passphrase easier\n"
 						"    -n STRING              repository name (default: 'unnamed')\n"
 						"    -c STRING              comment about repository\n"
 				       );
@@ -200,6 +224,18 @@ int main(int argc, char *argv[])
 			case 'e':
 				encryptionStr = optarg;
 				break;
+			case 'N': {
+				char* end;
+				errno = 0;
+				conf.scryptN = strtol(optarg, &end, 10);
+				// the range is checked when the keys are created
+				if (errno != 0 || *end != 0 || end == optarg || conf.scryptN <= 0) {
+					logPrintf(LOG_ERROR, "Invalid --scrypt-n: %s\n", optarg);
+					ret = 1;
+					goto out;
+				}
+				break;
+			}
 			case 'n':
 				name = optarg;
 				break;

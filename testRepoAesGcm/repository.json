@@ -1,0 +1,13 @@
+{
+  "name":"AES-GCM test repository",
+  "comment":"Just a test repository to test AES-GCM encryption",
+  "encryption":"aes-gcm",
+  "kdf":{
+    "type":"scrypt",
+    "salt":"af87577c7d9992ccfd979074bfafc462bac08ae3f2f7d7fc5605790ea70efbcc",
+    "N":131072,
+    "r":8,
+    "p":1
+  },
+  "wrappedKey":"f5288ac6c0edf47fc17792825c1c9583e0363877e8cc3976c53dacda31af3f1e19b4b1716d3fbd34edabf0d61f8fe77e6afebba0e66e983a8b060aa9"
+}
