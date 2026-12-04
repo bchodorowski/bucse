@@ -215,6 +215,19 @@ static void lockMasterKey()
 	}
 }
 
+// adds value to obj, or puts it if that fails
+static int addField(json_object *obj, const char *key, json_object *value)
+{
+	if (value == NULL) {
+		return 1;
+	}
+	if (json_object_object_add(obj, key, value) != 0) {
+		json_object_put(value);
+		return 1;
+	}
+	return 0;
+}
+
 static int encrAesGcmCreate(struct json_object *repositoryJson, const char *passphrase)
 {
 	unsigned char salt[SALT_LEN];
@@ -251,15 +264,17 @@ static int encrAesGcmCreate(struct json_object *repositoryJson, const char *pass
 	toHex(salt, SALT_LEN, saltHex);
 	toHex(wrapped, WRAPPED_KEY_LEN, wrappedHex);
 	json_object *kdf = json_object_new_object();
-	if (kdf == NULL
-		|| json_object_object_add(kdf, "type", json_object_new_string("scrypt")) != 0
-		|| json_object_object_add(kdf, "salt", json_object_new_string(saltHex)) != 0
-		|| json_object_object_add(kdf, "N", json_object_new_int64((int64_t)n)) != 0
-		|| json_object_object_add(kdf, "r", json_object_new_int64(SCRYPT_DEFAULT_R)) != 0
-		|| json_object_object_add(kdf, "p", json_object_new_int64(SCRYPT_DEFAULT_P)) != 0
-		|| json_object_object_add(repositoryJson, "kdf", kdf) != 0
-		|| json_object_object_add(repositoryJson, "wrappedKey",
-			json_object_new_string(wrappedHex)) != 0) {
+	int err = kdf == NULL
+		|| addField(kdf, "type", json_object_new_string("scrypt")) != 0
+		|| addField(kdf, "salt", json_object_new_string(saltHex)) != 0
+		|| addField(kdf, "N", json_object_new_int64((int64_t)n)) != 0
+		|| addField(kdf, "r", json_object_new_int64(SCRYPT_DEFAULT_R)) != 0
+		|| addField(kdf, "p", json_object_new_int64(SCRYPT_DEFAULT_P)) != 0;
+	if (err) {
+		json_object_put(kdf);
+	}
+	if (err || addField(repositoryJson, "kdf", kdf) != 0
+		|| addField(repositoryJson, "wrappedKey", json_object_new_string(wrappedHex)) != 0) {
 		logPrintf(LOG_ERROR, "aes-gcm: building repository.json failed\n");
 		wipeMemory(masterKey, KEY_LEN);
 		return 5;
@@ -426,6 +441,7 @@ Encryption encryptionAesGcm = {
 	.open = encrAesGcmOpen,
 	.encrypt = encrAesGcmEncrypt,
 	.decrypt = encrAesGcmDecrypt,
+	.lock = lockMasterKey,
 	.close = encrAesGcmClose,
 	.needsPassphrase = encrAesGcmNeedsPassphrase
 };

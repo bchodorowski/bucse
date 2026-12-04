@@ -13,6 +13,7 @@
 #include <ctype.h>
 #include <string.h>
 #include <errno.h>
+#include <sys/prctl.h>
 
 #include <json.h>
 
@@ -151,6 +152,10 @@ int main(int argc, char *argv[])
 	char *comment = NULL;
 	int ret = 0;
 
+	// no core dumps (nor ptrace by other processes of the user): memory
+	// holds the passphrase and the keys
+	prctl(PR_SET_DUMPABLE, 0);
+
 	static struct option longOptions[] = {
 		{"passphrase-file", required_argument, NULL, 'P'},
 		// long only
@@ -284,6 +289,13 @@ int main(int argc, char *argv[])
 	if (encryption == NULL ) {
 		ret = 2;
 		goto out;
+	}
+	if (strcmp(encryptionStr, "aes") == 0) {
+		logPrintf(LOG_WARNING, "the aes encryption is weak (a cheap passphrase "
+			"derivation, no integrity check); use aes-gcm for new repositories\n");
+	} else if (!encryption->needsPassphrase()) {
+		logPrintf(LOG_NOTE, "the repository won't be encrypted; bucse-mount "
+			"needs -o unencrypted to mount it\n");
 	}
 	if (encryption->needsPassphrase() && conf.passphrase == NULL) {
 		if (conf.passphraseFile != NULL) {

@@ -940,6 +940,19 @@ void setSnapshotTime(int64_t t)
 	snapshotTime = t;
 }
 
+// A block name comes from the server and is used as a file name: only the
+// names bucse writes (40 lowercase hex digits) are accepted.
+static int isStorageName(const char* name)
+{
+	size_t i;
+	for (i = 0; name[i] != 0; i++) {
+		if (!((name[i] >= '0' && name[i] <= '9') || (name[i] >= 'a' && name[i] <= 'f'))) {
+			return 0;
+		}
+	}
+	return i == 40;
+}
+
 // parses actions json document and appends actionsPending array with the results;
 // returns non-zero if the document as a whole is invalid, or if there is no
 // memory for one of its actions: then none of them is added, so that the
@@ -1099,6 +1112,10 @@ static int parseAction(char* buf, size_t size)
 				break;
 			}
 			const char* contentItemStr = json_object_get_string(contentItemField);
+			if (!isStorageName(contentItemStr)) {
+				logPrintf(LOG_ERROR, "parseAction: invalid block name in 'content'\n");
+				break;
+			}
 			snprintf(content + (MAX_STORAGE_NAME_LEN * j), MAX_STORAGE_NAME_LEN, "%s", contentItemStr);
 		}
 		if (j != contentLen) {
@@ -1437,13 +1454,19 @@ char* serializeActions(Action** actionsToSerialize, size_t count)
 		goto error;
 	}
 
-	char* result = malloc(strlen(jsonData)+1);
+	// padded with spaces (JSON whitespace) to a multiple of
+	// ACTION_PADDING, so an action file's size tells less about its paths
+	size_t len = strlen(jsonData);
+	size_t paddedLen = (len + ACTION_PADDING - 1) / ACTION_PADDING * ACTION_PADDING;
+	char* result = malloc(paddedLen + 1);
 	if (result == NULL) {
 		logPrintf(LOG_ERROR, "serializeActions: malloc(): %s\n", strerror(errno));
 		json_object_put(jsonNewActions);
 		return NULL;
 	}
-	memcpy(result, jsonData, strlen(jsonData)+1);
+	memcpy(result, jsonData, len);
+	memset(result + len, ' ', paddedLen - len);
+	result[paddedLen] = 0;
 
 	json_object_put(jsonNewActions);
 

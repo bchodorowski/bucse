@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/time.h>
+#include <sys/prctl.h>
 
 #include <fuse_lowlevel.h>
 #include <fuse.h>
@@ -185,6 +186,9 @@ static struct fuse_opt bucse_opts[] = {
 	BUCSE_OPT("-S %s", snapshot, 0),
 	// see --passphrase-file=
 	BUCSE_OPT("--snapshot=%s", snapshot, 0),
+	BUCSE_OPT("unencrypted", unencrypted, 1),
+	BUCSE_OPT("-U", unencrypted, 1),
+	BUCSE_OPT("--unencrypted", unencrypted, 1),
 
 	FUSE_OPT_KEY("-V",             KEY_VERSION),
 	FUSE_OPT_KEY("--version",      KEY_VERSION),
@@ -249,7 +253,13 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"                           prints the current one); actions with a later\n"
 				"                           time are ignored\n"
 				"    -S TIME                same as '-osnapshot=TIME'\n"
-				"    --snapshot=TIME        same as '-osnapshot=TIME'\n");
+				"    --snapshot=TIME        same as '-osnapshot=TIME'\n"
+				"    -o unencrypted         allow mounting a repository with the 'none'\n"
+				"                           encryption; without it, bucse-mount refuses,\n"
+				"                           since the server may have changed an encrypted\n"
+				"                           repository's repository.json to 'none'\n"
+				"    -U                     same as '-ounencrypted'\n"
+				"    --unencrypted          same as '-ounencrypted'\n");
 		exit(0);
 
 	case KEY_VERSION:
@@ -340,6 +350,8 @@ int bucse_fuse_main(int argc, char *argv[], const struct fuse_operations *op,
 		res = 6;
 		goto out3;
 	}
+	// the daemon is a forked child, which doesn't keep the parent's mlock()
+	encryption->lock();
 
 	// initialize destination thread
 	if (destination->isTickable()) {
@@ -567,6 +579,10 @@ static void hideCommandLinePassphrase(int argc, char** argv)
 
 int main(int argc, char** argv)
 {
+	// no core dumps (nor ptrace by other processes of the user): memory
+	// holds the keys and plaintext
+	prctl(PR_SET_DUMPABLE, 0);
+
 	cachedUid = geteuid();
 	cachedGid = getegid();
 
@@ -671,6 +687,23 @@ int main(int argc, char** argv)
 		fuse_opt_free_args(&args);
 		confCleanup();
 		return 5;
+	}
+
+	// repository.json isn't authenticated: a server could switch an
+	// encrypted repository to 'none' to get new data in plaintext
+	if (!encryption->needsPassphrase() && !conf.unencrypted) {
+		logPrintf(LOG_ERROR, "the repository isn't encrypted (encryption 'none' in "
+			"repository.json); if that's expected, mount it with -o unencrypted, "
+			"otherwise someone may have changed repository.json\n");
+
+		json_object_put(repositoryJson);
+		cacheCleanup();
+		recursivelyFreeFilesystem(root);
+		destination->shutdown();
+		actionsCleanup();
+		fuse_opt_free_args(&args);
+		confCleanup();
+		return 6;
 	}
 
 	if (encryption->needsPassphrase() && conf.passphrase == NULL) {

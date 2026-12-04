@@ -28,7 +28,7 @@ try:
         original = bucseTests.readRepoFile(fileName)
         bucseTests.writeRepoFile(fileName, broken)
         try:
-            argsList = ["../bucse-mount"] + bucseTests.passphraseArgs() + ["-r", repo, "-f", mountpoint]
+            argsList = ["../bucse-mount"] + bucseTests.mountArgs() + ["-r", repo, "-f", mountpoint]
             if bucseTests.argValgrind:
                 # only memory errors, a failed mount may leave things allocated
                 argsList = ["valgrind", "--error-exitcode=99", "--leak-check=no"] + argsList

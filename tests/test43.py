@@ -72,7 +72,7 @@ finally:
 # 2. Watched: files are found without a listing, both written in place
 # (closed after writing) and renamed into actions/ (waitForActionsHandled())
 if canWatch:
-    assert "[note]: watching for new action files" in readLog(mountLog), readLog(mountLog)
+    assert "[debug]: watching for new action files" in readLog(mountLog), readLog(mountLog)
 else:
     assert "can't watch for new action files" in readLog(mountLog), readLog(mountLog)
 writeActionInPlace("inPlace")
@@ -95,7 +95,7 @@ bucseTests.verifyFailOnError(True)
 bucseTests.unmount()
 noWatchLog = "tmp/test43_nowatch_%d.txt" % bucseTests.pid
 with open(noWatchLog, "wb") as out:
-    proc = subprocess.Popen(["../bucse-mount"] + bucseTests.passphraseArgs()
+    proc = subprocess.Popen(["../bucse-mount"] + bucseTests.mountArgs()
                             + ["-r", repo, "-f", "-W", "-i", "1", "-I", "1000",
                                "test_%d" % bucseTests.pid],
                             stdout=out, stderr=subprocess.STDOUT)

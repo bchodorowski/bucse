@@ -94,6 +94,19 @@ def initArgs():
     return ["-e", argEncryption]
 
 
+# bucse-mount arguments for the encryption: a 'none' repository is mounted
+# only with -o unencrypted
+def unencryptedArgs():
+    if argEncryption == "none":
+        return ["-o", "unencrypted"]
+    return []
+
+
+# bucse-mount arguments: the passphrase and unencryptedArgs()
+def mountArgs():
+    return passphraseArgs() + unencryptedArgs()
+
+
 # What bucse-mount logs when the passphrase is wrong
 def wrongPassphraseError():
     if argEncryption == "aes-gcm":
@@ -191,7 +204,7 @@ def mountDirs(extraArgs = []):
 
     # check for new action files every second (the default is 10), so that
     # waitForActionsHandled() and waitForFiles() don't wait long
-    argsList = ["../bucse-mount"] + passphraseArgs() + ["-i", "1", "-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid] + threadArgs() + extraArgs
+    argsList = ["../bucse-mount"] + mountArgs() + ["-i", "1", "-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid] + threadArgs() + extraArgs
 
     if failOnError:
         argsList += ["-f", "-v 4"]
@@ -290,7 +303,7 @@ def remount(extraArgs = []):
     if argValgrind or failOnError:
         checkMountExit()
 
-    p = subprocess.run(["../bucse-mount"] + passphraseArgs() + ["-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid] + threadArgs() + extraArgs)
+    p = subprocess.run(["../bucse-mount"] + mountArgs() + ["-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid] + threadArgs() + extraArgs)
     p.check_returncode()
 
     waitForRepoToBeMounted("test_%d" % pid)
@@ -317,7 +330,7 @@ def verifyFailOnError(printDebug = False, allowedErrors = []):
 
     # check for new action files every second (the default is 10), so that
     # waitForActionsHandled() and waitForFiles() don't wait long
-    argsList = ["../bucse-mount"] + passphraseArgs() + ["-i", "1", "-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid]
+    argsList = ["../bucse-mount"] + mountArgs() + ["-i", "1", "-r", "%s/test_%d_repo" % (argRepoPath, pid), "test_%d" % pid]
     if printDebug:
         argsList = argsList + ["-v", "4"]
     p = subprocess.run(argsList)

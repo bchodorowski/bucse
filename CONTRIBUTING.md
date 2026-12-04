@@ -47,14 +47,15 @@ explains the core concepts and the invariants that every change must keep.
   `bucseTests.passphraseArgs()` (`-P` with a file in `tests/tmp/`), not with
   `-p`, which only test36 uses. bucse-init gets `bucseTests.initArgs()`, which
   sets a low scrypt cost for `aes-gcm` (the default takes long under
-  valgrind).
+  valgrind). bucse-mount gets `bucseTests.mountArgs()`: the passphrase and,
+  for `none`, `-o unencrypted` (`unencryptedArgs()`).
 - Action files in `tests/data/` are plain JSON; the tests encrypt them for the
   repository's backend when copying them into it, with
   `bucseTests.encryptForRepo()` (a storage block or the `repository` file
   needs its type, and a block its name, see "Encryption" in design.md).
 - Sample repositories for quickly trying out code changes:
   `testRepoAesGcm/`, `testRepoAes/` (passphrase `12345`),
-  `testRepoUnencrypted/`
+  `testRepoUnencrypted/` (mount it with `-o unencrypted`)
 - Debugging: mount in the foreground with verbose logging, then work with
   the files in `mountpoint`:
 

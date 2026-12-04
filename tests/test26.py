@@ -2,7 +2,8 @@
 
 # bucse-init fails (non-zero exit code) without a repository argument, with an
 # option that is missing its argument (and says so), with an invalid
-# --scrypt-n, and when it can't create the repository.
+# --scrypt-n, and when it can't create the repository. It warns that aes is
+# weak, and notes that a 'none' repository needs bucse-mount -o unencrypted.
 
 import bucseTests
 import subprocess
@@ -53,6 +54,12 @@ try:
     code, out = init(bucseTests.initArgs()
         + bucseTests.passphraseArgs() + [repo])
     assert code == 0, out
+    if bucseTests.argEncryption == "aes":
+        assert "the aes encryption is weak" in out, out
+    elif bucseTests.argEncryption == "none":
+        assert "needs -o unencrypted" in out, out
+    else:
+        assert "[warning]" not in out and "[note]" not in out, out
 
     # the same repository again: it already exists
     code, out = init(bucseTests.initArgs()

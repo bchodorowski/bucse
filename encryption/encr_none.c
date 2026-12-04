@@ -37,7 +37,7 @@ static int encrNoneDecrypt(EncrType type, const char *name,
 	return 0;
 }
 
-static void encrNoneClose()
+static void encrNoneNoKeys()
 {
 }
 
@@ -51,6 +51,7 @@ Encryption encryptionNone = {
 	.open = encrNoneOpen,
 	.encrypt = encrNoneEncrypt,
 	.decrypt = encrNoneDecrypt,
-	.close = encrNoneClose,
+	.lock = encrNoneNoKeys,
+	.close = encrNoneNoKeys,
 	.needsPassphrase = encrNoneNeedsPassphrase
 };

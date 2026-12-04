@@ -35,6 +35,9 @@ typedef struct {
 		const char *inBuf, size_t inSize, char *outBuf, size_t *outSize);
 	int (*decrypt)(EncrType type, const char *name,
 		const char *inBuf, size_t inSize, char *outBuf, size_t *outSize);
+	// mlock()s the keys (open() and create() do it too); bucse-mount
+	// calls it again after fuse_daemonize(), since fork() doesn't keep it
+	void (*lock)();
 	// wipes the keys
 	void (*close)();
 

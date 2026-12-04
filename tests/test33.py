@@ -5,7 +5,9 @@
 # from 512 B to 128 MB, whose size is negative, or whose content has fewer
 # blocks than its size needs, is rejected. bucse-mount used to divide by a
 # zero block size (and crash), malloc buffers of a huge or negative block
-# size, and read past the end of a too short content.
+# size, and read past the end of a too short content. So is an action with a
+# block name that bucse doesn't write (40 lowercase hex digits): it is used as
+# a file name in storage/.
 
 import bucseTests
 import errno
@@ -67,6 +69,10 @@ invalid = [
     ("negative_size", names, -1, 512),
     ("content_too_short", names[:2], len(fileData), 512),
     ("content_empty", [], 1, 512),
+    ("name_path", ["../" + names[0]], 512, 512),
+    ("name_upper", [names[0].upper()], 512, 512),
+    ("name_short", [names[0][:39]], 512, 512),
+    ("name_long", [names[0] + "0"], 512, 512),
 ]
 for path, content, size, blockSize in invalid:
     writeAction("addFile", path, content, size, blockSize)
@@ -103,5 +109,6 @@ assert readFile("edited") == fileData
 bucseTests.verifyFailOnError(True, allowedErrors = [
     "parseAction: invalid size",
     "parseAction: content has",
+    "parseAction: invalid block name",
 ])
 bucseTests.testCleanup()

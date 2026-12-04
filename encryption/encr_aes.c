@@ -1,10 +1,11 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-#include <errno.h>
 #include <limits.h>
+#include <sys/mman.h>
 
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 
 #include "../log.h"
 #include "../conf.h"
@@ -23,12 +24,20 @@ static char *passphrase = NULL;
 static void deriveKeyIv(const char *pass, const unsigned char *salt,
 	unsigned char *key, unsigned char *iv)
 {
-	unsigned char keyiv[64];
+	unsigned char keyiv[48];
 	PKCS5_PBKDF2_HMAC_SHA1(pass, strlen(pass),
 		salt, 8, 1, sizeof(keyiv), keyiv);
 	memcpy(key, keyiv, 32);
-	memcpy(iv, keyiv + 32, 32);
+	memcpy(iv, keyiv + 32, 16);
 	wipeMemory(keyiv, sizeof(keyiv));
+}
+
+static void encrAesLock()
+{
+	// keeps it out of swap, if allowed (RLIMIT_MEMLOCK)
+	if (passphrase != NULL && mlock(passphrase, strlen(passphrase) + 1) != 0) {
+		logPrintf(LOG_DEBUG, "aes: mlock() failed, the passphrase may be swapped out\n");
+	}
 }
 
 static int encrAesOpen(struct json_object *repositoryJson, const char *pass)
@@ -38,7 +47,11 @@ static int encrAesOpen(struct json_object *repositoryJson, const char *pass)
 		return 1;
 	}
 	passphrase = strdup(pass);
-	return passphrase == NULL ? 2 : 0;
+	if (passphrase == NULL) {
+		return 2;
+	}
+	encrAesLock();
+	return 0;
 }
 
 static void encrAesClose()
@@ -62,63 +75,37 @@ static int encrAesEncrypt(EncrType type, const char *name,
 	unsigned char salt[8];
 	// secret (derived from the passphrase): wiped before returning
 	unsigned char key[32];
-	unsigned char iv[32];
+	unsigned char iv[16];
 	int result = 0;
+	int len1 = 0, len2 = 0;
 
-	if (!(ctx = EVP_CIPHER_CTX_new())) {
-		logPrintf(LOG_ERROR, "encrAesEncrypt: EVP_CIPHER_CTX_new failed\n");
+	// salt header (16) and up to a block (16) of padding
+	if (inSize > INT_MAX - 32 || *outSize < inSize + 32) {
+		logPrintf(LOG_ERROR, "encrAesEncrypt: output buffer too small\n");
 		return 1;
 	}
-
-	FILE* f = fopen("/dev/urandom", "rb");
-	if (f == NULL) {
-		logPrintf(LOG_ERROR, "encrAesEncrypt: fopen(): %s\n", strerror(errno));
-		EVP_CIPHER_CTX_free(ctx);
+	if (RAND_bytes(salt, sizeof(salt)) != 1) {
+		logPrintf(LOG_ERROR, "encrAesEncrypt: RAND_bytes failed\n");
 		return 2;
 	}
-
-	size_t got = fread(salt, 8, 1, f);
-	if (got == 0) {
-		logPrintf(LOG_ERROR, "encrAesEncrypt: fread failed\n");
-		fclose(f);
-		EVP_CIPHER_CTX_free(ctx);
+	if (!(ctx = EVP_CIPHER_CTX_new())) {
+		logPrintf(LOG_ERROR, "encrAesEncrypt: EVP_CIPHER_CTX_new failed\n");
 		return 3;
 	}
 
-	fclose(f);
-
 	deriveKeyIv(passphrase, salt, key, iv);
 
-	outBuf += 16; // make space for Salted__ header
-	*outSize -= 16;
-
-	if (EVP_EncryptInit(ctx, EVP_aes_256_cbc(), key, iv) != 1) {
-		logPrintf(LOG_ERROR, "encrAesEncrypt: EVP_EncryptInit failed\n");
+	unsigned char *out = (unsigned char*)outBuf;
+	if (EVP_EncryptInit(ctx, EVP_aes_256_cbc(), key, iv) != 1
+		|| EVP_EncryptUpdate(ctx, out + 16, &len1, (const unsigned char*)inBuf, (int)inSize) != 1
+		|| EVP_EncryptFinal(ctx, out + 16 + len1, &len2) != 1) {
+		logPrintf(LOG_ERROR, "encrAesEncrypt: encryption failed\n");
 		result = 4;
 		goto out;
 	}
-
-	EVP_CIPHER_CTX_set_key_length(ctx, EVP_MAX_KEY_LENGTH);
-
-	if (EVP_EncryptUpdate(ctx, (unsigned char*)outBuf, (int*)outSize, (const unsigned char*)inBuf, inSize) != 1) {
-		logPrintf(LOG_ERROR, "encrAesEncrypt: EVP_EncryptUpdate failed\n");
-		result = 5;
-		goto out;
-	}
-
-	int tmpLen = 0;
-
-	if (!EVP_EncryptFinal(ctx, (unsigned char*)(outBuf + *outSize), &tmpLen)) {
-		logPrintf(LOG_ERROR, "encrAesEncrypt: EVP_EncryptFinal failed\n");
-		result = 6;
-		goto out;
-	}
-	*outSize += tmpLen;
-
-	memcpy(outBuf - 16, "Salted__", 8);
-	memcpy(outBuf - 8, salt, 8);
-
-	*outSize += 16;
+	memcpy(out, "Salted__", 8);
+	memcpy(out + 8, salt, 8);
+	*outSize = 16 + (size_t)len1 + (size_t)len2;
 
 out:
 	// EVP_CIPHER_CTX_free() clears the context's own copy of the key
@@ -140,7 +127,7 @@ static int encrAesDecrypt(EncrType type, const char *name,
 	unsigned char salt[8];
 	// secret (derived from the passphrase): wiped before returning
 	unsigned char key[32];
-	unsigned char iv[32];
+	unsigned char iv[16];
 	int result = 0;
 
 	if (!(ctx = EVP_CIPHER_CTX_new())) {
@@ -174,8 +161,6 @@ static int encrAesDecrypt(EncrType type, const char *name,
 		goto out;
 	}
 
-	EVP_CIPHER_CTX_set_key_length(ctx, EVP_MAX_KEY_LENGTH);
-
 	int updateLen = 0;
 	if (EVP_DecryptUpdate(ctx, (unsigned char*)outBuf, &updateLen, (const unsigned char*)inBuf, (int)inSize) != 1) {
 		logPrintf(LOG_ERROR, "encrAesDecrypt: EVP_DecryptUpdate failed\n");
@@ -208,6 +193,7 @@ static int encrAesNeedsPassphrase()
 Encryption encryptionAes = {
 	.create = encrAesOpen,
 	.open = encrAesOpen,
+	.lock = encrAesLock,
 	.close = encrAesClose,
 	.encrypt = encrAesEncrypt,
 	.decrypt = encrAesDecrypt,

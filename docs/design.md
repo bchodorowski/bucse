@@ -103,7 +103,8 @@ These must ALWAYS hold. Breaking any of them is a bug.
   than its file's block size is rejected. So is an addFile or editFile
   action whose block size isn't 0 or a power of 2 from 512 B to 128 MB (the
   only ones bucse writes), whose size is negative, or whose content has fewer
-  blocks than its size needs.
+  blocks than its size needs, or a block name that isn't 40 lowercase hex
+  digits (the names bucse writes; they are file names in `storage/`).
 - Action files are immutable once written: new actions only add new files.
   The only exception is dedicated maintenance tools, e.g. for packing action
   files or cleaning up redundant sequences of actions.
@@ -132,10 +133,29 @@ parsing, both programs zero the passphrase in their original argv, so it's
 visible only until then (on Linux; other systems may keep their own copy).
 
 bucse-mount wipes the passphrase once the encryption backend is opened:
-`aes-gcm` keeps only the master key (`mlock()`ed, if allowed), `aes` its own
-copy of the passphrase, which it needs for every object.
+`aes-gcm` keeps only the master key, `aes` its own copy of the passphrase,
+which it needs for every object. Either is `mlock()`ed, if allowed
+(`RLIMIT_MEMLOCK`), and again after bucse-mount forks into the background,
+since a child doesn't keep the parent's locks. bucse-init and bucse-mount
+turn off core dumps (`PR_SET_DUMPABLE`), since their memory holds keys and
+plaintext; this also keeps other processes of the user from attaching with
+ptrace.
+
+The passphrase is used as the bytes typed, without Unicode normalization:
+the same visible passphrase entered as other bytes (e.g. an accented letter
+as one code point or as a letter and a combining accent) doesn't open the
+repository.
 
 ## Encryption
+
+`repository.json` names the backend, and it isn't authenticated (nor are
+its `name` and `comment`): the server can change it. So that a server can't
+switch an encrypted repository to `none` and get new data in plaintext,
+bucse-mount mounts a `none` repository only with `-o unencrypted` (`-U`).
+
+Every backend pads an action file's JSON with spaces to a multiple of 256
+bytes (`ACTION_PADDING`; JSON parsers, also of older versions, skip them),
+so that its size tells less about the paths in it.
 
 ### aes-gcm
 
@@ -181,8 +201,8 @@ secret:
 Any modified, truncated, swapped or misplaced object fails the tag check and
 is rejected (a read of a block gives `EIO`). What encryption can't detect:
 the server deleting or withholding files, or serving an older state of the
-repository; and metadata, such as the number, sizes (exact) and times of
-objects. Changing the passphrase would mean only rewriting `wrappedKey`
+repository; and metadata, such as the number, sizes (exact, but action
+files are padded) and times of objects. Changing the passphrase would mean only rewriting `wrappedKey`
 (not implemented yet); it doesn't lock out someone who knew the old one and
 kept the master key.
 
@@ -196,8 +216,9 @@ PBKDF2-HMAC-SHA1(passphrase, salt, 1 iteration), as `openssl enc
 can still be read, but new ones shouldn't use it: one iteration makes
 guessing the passphrase from any file cheap, and there's no integrity check,
 so the server can modify blocks, swap them, or copy a block whose content is
-a valid action into `actions/`, where it is applied. A repository can't be
-converted: mount it and a new `aes-gcm` repository, and copy the files.
+a valid action into `actions/`, where it is applied. Two repositories with
+the same passphrase also share their keys, so files of one can be copied
+into the other. A repository can't be converted: mount it and a new `aes-gcm` repository, and copy the files.
 
 ## Durability
 
@@ -207,8 +228,9 @@ inconsistent state. This rests on two rules:
 - **A partially written action file is ignored until it is complete.** An
   action file is a JSON document (encrypted, unless the `none` backend is
   used). A truncated file is never valid: the document is a single JSON
-  array, and any prefix of it lacks the closing `]`, so it is not valid
-  JSON. With `aes-gcm`, a truncated file also fails the tag check. With
+  array (followed only by padding spaces), and any prefix of it that is cut
+  before the closing `]` is not valid JSON (one cut in the padding holds the
+  whole array). With `aes-gcm`, a truncated file also fails the tag check. With
   `aes` (AES-CBC), a file cut off at a 16-byte block boundary can pass the
   padding check by chance, but it then decrypts to a prefix of the
   plaintext, which the JSON parser rejects (the same holds for the
