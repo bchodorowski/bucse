@@ -51,11 +51,8 @@ try:
         if select.select([master], [], [], 1)[0]:
             output += os.read(master, 4096)
 
-    # echo is off while the passphrase is read (it's turned off just after
-    # the prompt is printed)
-    while termios.tcgetattr(slave)[3] & termios.ECHO:
-        assert time.time() < deadline, output
-        time.sleep(0.1)
+    # echo is turned off before the prompt is printed
+    assert not termios.tcgetattr(slave)[3] & termios.ECHO, output
 
     # EOF at the start of a line: no passphrase
     os.write(master, b"\x04")

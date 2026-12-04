@@ -96,9 +96,7 @@ int passphraseTerminalAvailable()
 // settings are restored right after reading, also when reading fails.
 static char* promptOnce(const char* prompt)
 {
-	fprintf(stdout, "%s", prompt);
-	fflush(stdout);
-
+	// echo off before the prompt, so nothing typed after it is echoed
 	struct termios termOrig;
 	int termSaved = (tcgetattr(STDIN_FILENO, &termOrig) == 0);
 	if (termSaved) {
@@ -106,6 +104,9 @@ static char* promptOnce(const char* prompt)
 		term.c_lflag &= ~ECHO;
 		tcsetattr(STDIN_FILENO, TCSANOW, &term);
 	}
+
+	fprintf(stdout, "%s", prompt);
+	fflush(stdout);
 
 	char* result = readPassphraseLine(STDIN_FILENO, "the terminal");
 
