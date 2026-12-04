@@ -8,8 +8,9 @@ and contribute, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 Ranked: when goals conflict, the higher one wins.
 
 1. Never lose or corrupt user data.
-2. Never leak plaintext, keys or metadata to the destination, or anywhere
-   else (unless the `none` encryption backend is used).
+2. Never leak plaintext or keys to the destination, or anywhere else
+   (unless the `none` encryption backend is used), and leak as little
+   metadata as possible (see "Encryption" for what does leak).
 3. Simplicity and auditability of code over features.
 4. Proven technology (C99 for the code, Python for tests).
 5. A small number of dependencies.
@@ -210,9 +211,26 @@ secret:
 
 Any modified, truncated, swapped or misplaced object fails the tag check and
 is rejected (a read of a block gives `EIO`). What encryption can't detect:
-the server deleting or withholding files, or serving an older state of the
-repository; and metadata, such as the number, sizes (padded, see above)
-and times of objects. Changing the passphrase would mean only rewriting `wrappedKey`
+the server deleting, withholding or delaying files. It can drop any single
+action file, so it can serve not only an older state of the repository but
+also one that never existed (e.g. a later edit of one file without an
+earlier edit of another), show different clients different sets of action
+files, and release a delayed one later, which is then applied at its own
+time (see "Out-of-order actions").
+
+What leaks to the server (metadata):
+
+- the number, sizes and times of objects. Every block but the last of a
+  file is exactly the block size (plus the overhead) and the last is padded
+  only to 16 bytes, so a file's size is known to within 16 bytes.
+- which blocks belong together: a flush uploads its blocks just before its
+  action file, and a read fetches the blocks of one file. So the server can
+  tell which files are read, and which blocks of a file an edit replaced.
+- `repository.json` holds the scrypt salt and `wrappedKey`, so the server can
+  guess the passphrase offline, at scrypt's cost per guess (about 0.5 s with
+  the defaults). A long passphrase is the only protection against that.
+
+Changing the passphrase would mean only rewriting `wrappedKey`
 (not implemented yet); it doesn't lock out someone who knew the old one and
 kept the master key.
 
