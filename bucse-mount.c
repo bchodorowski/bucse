@@ -186,9 +186,10 @@ static struct fuse_opt bucse_opts[] = {
 	BUCSE_OPT("-S %s", snapshot, 0),
 	// see --passphrase-file=
 	BUCSE_OPT("--snapshot=%s", snapshot, 0),
-	BUCSE_OPT("unencrypted", unencrypted, 1),
-	BUCSE_OPT("-U", unencrypted, 1),
-	BUCSE_OPT("--unencrypted", unencrypted, 1),
+	BUCSE_OPT("encryption=%s", encryption, 0),
+	BUCSE_OPT("-e %s", encryption, 0),
+	// see --passphrase-file=
+	BUCSE_OPT("--encryption=%s", encryption, 0),
 
 	FUSE_OPT_KEY("-V",             KEY_VERSION),
 	FUSE_OPT_KEY("--version",      KEY_VERSION),
@@ -254,12 +255,12 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"                           time are ignored\n"
 				"    -S TIME                same as '-osnapshot=TIME'\n"
 				"    --snapshot=TIME        same as '-osnapshot=TIME'\n"
-				"    -o unencrypted         allow mounting a repository with the 'none'\n"
-				"                           encryption; without it, bucse-mount refuses,\n"
-				"                           since the server may have changed an encrypted\n"
-				"                           repository's repository.json to 'none'\n"
-				"    -U                     same as '-ounencrypted'\n"
-				"    --unencrypted          same as '-ounencrypted'\n");
+				"    -o encryption=STRING   the encryption the repository must use: aes-gcm\n"
+				"                           (the default), aes or none; bucse-mount refuses\n"
+				"                           a repository with another one, since the server\n"
+				"                           could change it to a weaker one\n"
+				"    -e STRING              same as '-oencryption=STRING'\n"
+				"    --encryption=STRING    same as '-oencryption=STRING'\n");
 		exit(0);
 
 	case KEY_VERSION:
@@ -570,7 +571,7 @@ static void hideCommandLinePassphrase(int argc, char** argv)
 			hideOptionGroupPassphrase(arg + 2);
 		} else if (strcmp(arg, "-r") == 0 || strcmp(arg, "-v") == 0
 				|| strcmp(arg, "-i") == 0 || strcmp(arg, "-P") == 0
-				|| strcmp(arg, "-S") == 0) {
+				|| strcmp(arg, "-S") == 0 || strcmp(arg, "-e") == 0) {
 			// the next argument is this option's value, not an option
 			i++;
 		}
@@ -651,6 +652,12 @@ int main(int argc, char** argv)
 		logPrintf(LOG_NOTE, "mounting a read-only snapshot of the repository at %s\n",
 			conf.snapshot);
 	}
+	if (conf.encryption != NULL && getEncryptionByName(conf.encryption) == NULL) {
+		recursivelyFreeFilesystem(root);
+		fuse_opt_free_args(&args);
+		confCleanup();
+		return 2;
+	}
 	if (cacheInit() != 0) {
 		logPrintf(LOG_ERROR, "cache initialization failed\n");
 		recursivelyFreeFilesystem(root);
@@ -689,12 +696,14 @@ int main(int argc, char** argv)
 		return 5;
 	}
 
-	// repository.json isn't authenticated: a server could switch an
-	// encrypted repository to 'none' to get new data in plaintext
-	if (!encryption->needsPassphrase() && !conf.unencrypted) {
-		logPrintf(LOG_ERROR, "the repository isn't encrypted (encryption 'none' in "
-			"repository.json); if that's expected, mount it with -o unencrypted, "
-			"otherwise someone may have changed repository.json\n");
+	// repository.json isn't authenticated: a server could switch the
+	// repository to a weaker encryption, to get new data in plaintext or
+	// encrypted with aes
+	const char* expected = conf.encryption != NULL ? conf.encryption : "aes-gcm";
+	if (encryption != getEncryptionByName(expected)) {
+		logPrintf(LOG_ERROR, "the repository doesn't use the %s encryption "
+			"(see repository.json); if that's expected, give its encryption with "
+			"-e, otherwise someone may have changed repository.json\n", expected);
 
 		json_object_put(repositoryJson);
 		cacheCleanup();

@@ -39,6 +39,10 @@ void confCleanup()
 		free(conf.snapshot);
 		conf.snapshot = NULL;
 	}
+	if (conf.encryption) {
+		free(conf.encryption);
+		conf.encryption = NULL;
+	}
 }
 
 int confIsReadOnly()

@@ -277,6 +277,11 @@ static int writeBlock(FilesystemFile* file, const FlushPlan* plan, int i,
 	if (writeSize > blockSize) {
 		writeSize = blockSize;
 	}
+	// zero-padded to a multiple of BLOCK_PADDING (the block size is one),
+	// so the size of the last block tells less; readers use the file's size
+	size_t paddedSize = (writeSize + BLOCK_PADDING - 1) / BLOCK_PADDING * BLOCK_PADDING;
+	memset(decrypted + writeSize, 0, paddedSize - writeSize);
+	writeSize = paddedSize;
 	// the name first: aes-gcm binds the block to it
 	if (getRandomStorageFileName(name) != 0) {
 		logPrintf(LOG_ERROR, "flushFile: getRandomStorageFileName failed\n");

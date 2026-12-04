@@ -94,17 +94,17 @@ def initArgs():
     return ["-e", argEncryption]
 
 
-# bucse-mount arguments for the encryption: a 'none' repository is mounted
-# only with -o unencrypted
-def unencryptedArgs():
-    if argEncryption == "none":
-        return ["-o", "unencrypted"]
+# bucse-mount arguments for the encryption: a repository that doesn't use
+# aes-gcm is mounted only with -e and its encryption
+def encryptionArgs():
+    if argEncryption != "aes-gcm":
+        return ["-e", argEncryption]
     return []
 
 
-# bucse-mount arguments: the passphrase and unencryptedArgs()
+# bucse-mount arguments: the passphrase and encryptionArgs()
 def mountArgs():
-    return passphraseArgs() + unencryptedArgs()
+    return passphraseArgs() + encryptionArgs()
 
 
 # What bucse-mount logs when the passphrase is wrong

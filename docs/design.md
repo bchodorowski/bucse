@@ -139,7 +139,12 @@ which it needs for every object. Either is `mlock()`ed, if allowed
 since a child doesn't keep the parent's locks. bucse-init and bucse-mount
 turn off core dumps (`PR_SET_DUMPABLE`), since their memory holds keys and
 plaintext; this also keeps other processes of the user from attaching with
-ptrace.
+ptrace. Plaintext in memory (the block cache, decrypted actions, buffers)
+isn't locked, so it can be swapped out or written to disk on hibernation:
+use encrypted swap.
+
+bucse-init warns about a passphrase under 12 characters; it doesn't check
+the passphrase any further.
 
 The passphrase is used as the bytes typed, without Unicode normalization:
 the same visible passphrase entered as other bytes (e.g. an accented letter
@@ -150,12 +155,17 @@ repository.
 
 `repository.json` names the backend, and it isn't authenticated (nor are
 its `name` and `comment`): the server can change it. So that a server can't
-switch an encrypted repository to `none` and get new data in plaintext,
-bucse-mount mounts a `none` repository only with `-o unencrypted` (`-U`).
+switch a repository to a weaker backend (`none`, to get new data in
+plaintext, or `aes`, with a `repository` file from an old `aes` repository
+with the same passphrase), bucse-mount mounts only a repository that uses
+the backend given with `-e` (`-o encryption=`), `aes-gcm` without it.
 
 Every backend pads an action file's JSON with spaces to a multiple of 256
 bytes (`ACTION_PADDING`; JSON parsers, also of older versions, skip them),
-so that its size tells less about the paths in it.
+so that its size tells less about the paths in it, and the plaintext of a
+storage block with zeroes to a multiple of 16 bytes (`BLOCK_PADDING`, as
+much as AES-CBC rounded sizes up; readers, also of older versions, take only
+as much of a block as the file's size needs).
 
 ### aes-gcm
 
@@ -201,8 +211,8 @@ secret:
 Any modified, truncated, swapped or misplaced object fails the tag check and
 is rejected (a read of a block gives `EIO`). What encryption can't detect:
 the server deleting or withholding files, or serving an older state of the
-repository; and metadata, such as the number, sizes (exact, but action
-files are padded) and times of objects. Changing the passphrase would mean only rewriting `wrappedKey`
+repository; and metadata, such as the number, sizes (padded, see above)
+and times of objects. Changing the passphrase would mean only rewriting `wrappedKey`
 (not implemented yet); it doesn't lock out someone who knew the old one and
 kept the master key.
 

@@ -1,6 +1,8 @@
 #define MAX_STORAGE_NAME_LEN 64
 // serializeActions() pads to a multiple of it
 #define ACTION_PADDING 256
+// flushes pad the plaintext of a block to a multiple of it
+#define BLOCK_PADDING 16
 
 // a file's block size is a power of 2 in this range (0 for a file that never
 // had any data); an addFile or editFile action with another one is rejected

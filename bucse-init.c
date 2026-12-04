@@ -28,6 +28,21 @@
 Destination *destination;
 Encryption *encryption;
 
+// shorter passphrases get a warning
+#define MIN_PASSPHRASE_CHARS 12
+
+// characters in a UTF-8 string: bytes that aren't continuation bytes
+static size_t countCharacters(const char *s)
+{
+	size_t n = 0;
+	for (; *s != 0; s++) {
+		if (((unsigned char)*s & 0xC0) != 0x80) {
+			n++;
+		}
+	}
+	return n;
+}
+
 // the encrypted repository file
 static int writeRepositoryFile()
 {
@@ -293,9 +308,10 @@ int main(int argc, char *argv[])
 	if (strcmp(encryptionStr, "aes") == 0) {
 		logPrintf(LOG_WARNING, "the aes encryption is weak (a cheap passphrase "
 			"derivation, no integrity check); use aes-gcm for new repositories\n");
-	} else if (!encryption->needsPassphrase()) {
-		logPrintf(LOG_NOTE, "the repository won't be encrypted; bucse-mount "
-			"needs -o unencrypted to mount it\n");
+	}
+	if (strcmp(encryptionStr, "aes-gcm") != 0) {
+		logPrintf(LOG_NOTE, "bucse-mount needs -e %s to mount the repository\n",
+			encryptionStr);
 	}
 	if (encryption->needsPassphrase() && conf.passphrase == NULL) {
 		if (conf.passphraseFile != NULL) {
@@ -310,6 +326,10 @@ int main(int argc, char *argv[])
 			ret = 3;
 			goto out;
 		}
+	}
+	if (encryption->needsPassphrase() && countCharacters(conf.passphrase) < MIN_PASSPHRASE_CHARS) {
+		logPrintf(LOG_WARNING, "the passphrase is shorter than %d characters: it may "
+			"be guessed\n", MIN_PASSPHRASE_CHARS);
 	}
 
 	int index;

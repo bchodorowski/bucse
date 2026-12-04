@@ -3,9 +3,11 @@
 # bucse-init fails (non-zero exit code) without a repository argument, with an
 # option that is missing its argument (and says so), with an invalid
 # --scrypt-n, and when it can't create the repository. It warns that aes is
-# weak, and notes that a 'none' repository needs bucse-mount -o unencrypted.
+# weak and that a passphrase under 12 characters may be guessed, and notes
+# that bucse-mount needs -e for a repository that doesn't use aes-gcm.
 
 import bucseTests
+import os
 import subprocess
 
 
@@ -54,12 +56,27 @@ try:
     code, out = init(bucseTests.initArgs()
         + bucseTests.passphraseArgs() + [repo])
     assert code == 0, out
-    if bucseTests.argEncryption == "aes":
-        assert "the aes encryption is weak" in out, out
-    elif bucseTests.argEncryption == "none":
-        assert "needs -o unencrypted" in out, out
-    else:
-        assert "[warning]" not in out and "[note]" not in out, out
+    assert ("the aes encryption is weak" in out) == (bucseTests.argEncryption == "aes"), out
+    assert ("bucse-mount needs -e %s" % bucseTests.argEncryption in out) \
+        == (bucseTests.argEncryption != "aes-gcm"), out
+    # the tests' passphrase is short
+    assert ("the passphrase is shorter than 12 characters" in out) \
+        == (bucseTests.argEncryption != "none"), out
+
+    # 12 characters (one of them 2 bytes in UTF-8): no warning, 11: a warning
+    if bucseTests.argEncryption != "none":
+        for passphrase, warned in [("\u00e911 chars ok", False), ("\u00e910 chars!!", True)]:
+            assert len(passphrase) == (11 if warned else 12)
+            bucseTests.removeRepo()
+            path = "tmp/test26_pass_%d" % bucseTests.pid
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(passphrase + "\n")
+            try:
+                code, out = init(bucseTests.initArgs() + ["-P", path, repo])
+            finally:
+                os.remove(path)
+            assert code == 0, out
+            assert ("shorter than 12 characters" in out) == warned, (passphrase, out)
 
     # the same repository again: it already exists
     code, out = init(bucseTests.initArgs()

@@ -34,7 +34,7 @@ needsPassphrase = bucseTests.argEncryption != "none"
 # a pty. Returns the process, the pty's master fd and a list that a thread
 # fills with everything bucse-mount writes to the pty.
 def startOnPty():
-    argsList = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.unencryptedArgs() + [mountpoint]
+    argsList = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.encryptionArgs() + [mountpoint]
     if bucseTests.argValgrind:
         argsList = ["valgrind", "--log-file=tmp/valgrind_test31_%d.txt" % bucseTests.pid,
                     "--error-exitcode=99", "--leak-check=full", "--show-leak-kinds=all",

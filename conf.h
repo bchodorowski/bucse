@@ -12,8 +12,8 @@ struct bucse_config {
 	int noWatch;
 	// the time of a historic snapshot (see parseUtcTime()), or NULL
 	char *snapshot;
-	// bucse-mount -o unencrypted: mounting a 'none' repository is allowed
-	int unencrypted;
+	// bucse-mount -e: the encryption the repository must use, NULL for aes-gcm
+	char *encryption;
 	// bucse-init --scrypt-n: the scrypt cost of a new aes-gcm repository, 0
 	// for the default
 	long scryptN;

@@ -163,7 +163,7 @@ bucseTests.waitForActionsHandled()
 # /proc/<pid>/cmdline shows it while mounted. valgrind: run it under valgrind
 # if the tests use it (under valgrind, /proc/<pid>/cmdline is valgrind's).
 def mount(args, valgrind = True, stdin = subprocess.DEVNULL):
-    argsList = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.unencryptedArgs() + args + [mountpoint]
+    argsList = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.encryptionArgs() + args + [mountpoint]
     underValgrind = valgrind and bucseTests.argValgrind
     if underValgrind:
         argsList = ["valgrind", "--log-file=tmp/valgrind_test36_%d.txt" % pid,
@@ -194,7 +194,7 @@ def mount(args, valgrind = True, stdin = subprocess.DEVNULL):
 
 # Runs bucse-mount with args, which must fail with expectedError.
 def mountFails(args, expectedError, stdin = subprocess.DEVNULL):
-    argsList = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.unencryptedArgs() + args + [mountpoint]
+    argsList = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.encryptionArgs() + args + [mountpoint]
     if bucseTests.argValgrind:
         # only memory errors, a failed mount may leave things allocated
         argsList = ["valgrind", "--error-exitcode=99", "--leak-check=no"] + argsList
@@ -226,7 +226,7 @@ try:
         # bucse-mount changes
         text, cmdline = mount(args, valgrind = False)
         assert "[warning]: a passphrase given on the command line" in text, (args, text)
-        expected = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.unencryptedArgs() + hidden + [mountpoint]
+        expected = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.encryptionArgs() + hidden + [mountpoint]
         assert cmdline == ("\0".join(expected) + "\0").encode(), (args, cmdline)
 
     # a passphrase file, in every form: mounts, no warning. The second line
