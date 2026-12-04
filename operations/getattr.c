@@ -72,6 +72,8 @@ static void fillFileStat(struct stat *stbuf, FilesystemFile *file)
 	stbuf->st_mode = S_IFREG | permissions();
 	stbuf->st_nlink = 1;
 	stbuf->st_size = size;
+	// for du: the logical size in 512-byte units, not the space in the repository
+	stbuf->st_blocks = (size + 511) / 512;
 	stbuf->st_atim = toTimespec(file->atime);
 	stbuf->st_mtim = toTimespec(mtime);
 	stbuf->st_ctim = toTimespec(mtime);

@@ -403,7 +403,9 @@ the fields, and skip a `setTimes` action, so they show the action times.
 While a file has pending writes, its mtime is shown as the time of the last
 one, in memory only; the flush then sets it to the action time. A stat doesn't
 flush the file, since every flush rewrites the partial block at the end of the
-file (a stat shows the size the pending writes extend the file to).
+file (a stat shows the size the pending writes extend the file to). A
+stat gives a file's size in 512-byte blocks too (`st_blocks`, which `du`
+adds up), rounded up: not the space the file takes in the repository.
 
 The atime is saved only when `utimens` sets it: a read or a readdir updates it
 in memory only, and a renamed entry keeps it until a remount. The ctime is
