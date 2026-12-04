@@ -37,7 +37,7 @@ try:
     assert termios.tcgetattr(slave)[3] & termios.ECHO
 
     # no passphrase option: bucse-mount asks for the passphrase
-    argsList = ["../bucse-mount", "-r", repo, "-f", mountpoint]
+    argsList = ["../bucse-mount", "-r", repo, "-f"] + bucseTests.encryptionArgs() + [mountpoint]
     if bucseTests.argValgrind:
         # only memory errors, a failed mount may leave things allocated
         argsList = ["valgrind", "--error-exitcode=99", "--leak-check=no"] + argsList
