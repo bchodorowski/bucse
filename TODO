@@ -1,7 +1,6 @@
 - docs:
  - README: comparison to other software
  - whitepaper
-- warning when using poor password strength (zxcvbn-c?)
 - investigate a memory leak in libfuse when using fsstress
 - s3 destination. To decide first:
   - listing only new action files with ListObjectsV2 StartAfter needs action file names that
