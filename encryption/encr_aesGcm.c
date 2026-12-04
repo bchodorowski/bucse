@@ -250,6 +250,7 @@ static int encrAesGcmCreate(struct json_object *repositoryJson, const char *pass
 		return 2;
 	}
 	if (deriveKek(passphrase, salt, n, SCRYPT_DEFAULT_R, SCRYPT_DEFAULT_P, kek) != 0) {
+		wipeMemory(kek, KEY_LEN);
 		wipeMemory(masterKey, KEY_LEN);
 		return 3;
 	}
@@ -338,6 +339,7 @@ static int encrAesGcmOpen(struct json_object *repositoryJson, const char *passph
 		return 5;
 	}
 	if (deriveKek(passphrase, salt, n, r, p, kek) != 0) {
+		wipeMemory(kek, KEY_LEN);
 		return 6;
 	}
 	lockMasterKey();
@@ -375,6 +377,7 @@ static int encrAesGcmEncrypt(EncrType type, const char *name,
 		return 3;
 	}
 	if (deriveObjectKey(out + MAGIC_LEN, key) != 0) {
+		wipeMemory(key, KEY_LEN);
 		return 4;
 	}
 	// every object has its own key, so the nonce can be fixed
@@ -412,6 +415,7 @@ static int encrAesGcmDecrypt(EncrType type, const char *name,
 		return 3;
 	}
 	if (deriveObjectKey(in + MAGIC_LEN, key) != 0) {
+		wipeMemory(key, KEY_LEN);
 		return 4;
 	}
 	int res = gcmOpen(key, nonce, aad, in + HEADER_LEN, len,
