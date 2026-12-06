@@ -703,7 +703,7 @@ int main(int argc, char** argv)
 	if (encryption != getEncryptionByName(expected)) {
 		logPrintf(LOG_ERROR, "the repository doesn't use the %s encryption "
 			"(see repository.json); if that's expected, give its encryption with "
-			"-e, otherwise someone may have changed repository.json\n", expected);
+			"-e\n", expected);
 
 		json_object_put(repositoryJson);
 		cacheCleanup();
