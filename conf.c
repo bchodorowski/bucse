@@ -43,6 +43,10 @@ void confCleanup()
 		free(conf.encryption);
 		conf.encryption = NULL;
 	}
+	if (conf.logFile) {
+		free(conf.logFile);
+		conf.logFile = NULL;
+	}
 }
 
 int confIsReadOnly()

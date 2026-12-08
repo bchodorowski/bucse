@@ -11,3 +11,7 @@
 #endif
 
 int logPrintf(int verbosity, char* format, ...) LOG_PRINTF_FORMAT;
+
+// Logs to path (appended, created with mode 0600) instead of stdout.
+int logOpenFile(const char* path);
+void logCloseFile();

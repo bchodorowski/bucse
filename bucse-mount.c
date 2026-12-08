@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -190,6 +191,10 @@ static struct fuse_opt bucse_opts[] = {
 	BUCSE_OPT("-e %s", encryption, 0),
 	// see --passphrase-file=
 	BUCSE_OPT("--encryption=%s", encryption, 0),
+	BUCSE_OPT("log_file=%s", logFile, 0),
+	BUCSE_OPT("-l %s", logFile, 0),
+	// see --passphrase-file=
+	BUCSE_OPT("--log-file=%s", logFile, 0),
 
 	FUSE_OPT_KEY("-V",             KEY_VERSION),
 	FUSE_OPT_KEY("--version",      KEY_VERSION),
@@ -260,7 +265,11 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"                           a repository with another one, since the server\n"
 				"                           could change it to a weaker one\n"
 				"    -e STRING              same as '-oencryption=STRING'\n"
-				"    --encryption=STRING    same as '-oencryption=STRING'\n");
+				"    --encryption=STRING    same as '-oencryption=STRING'\n"
+				"    -o log_file=FILE       log to FILE (appended to) instead of stdout,\n"
+				"                           also when running in the background\n"
+				"    -l FILE                same as '-olog_file=FILE'\n"
+				"    --log-file=FILE        same as '-olog_file=FILE'\n");
 		exit(0);
 
 	case KEY_VERSION:
@@ -305,6 +314,37 @@ void* tickThreadFunc(void* param)
 		sleep(1);
 	}
 	return 0;
+}
+
+// libfuse's messages, into the log file; libfuse writes a line in pieces,
+// so they are collected until its newline
+static pthread_mutex_t fuseLogMutex = PTHREAD_MUTEX_INITIALIZER;
+static char fuseLogLine[1024];
+static size_t fuseLogLineLen = 0;
+
+static void fuseLogFunc(enum fuse_log_level level, const char *fmt, va_list ap)
+{
+	pthread_mutex_lock(&fuseLogMutex);
+	size_t room = sizeof(fuseLogLine) - fuseLogLineLen;
+	int n = vsnprintf(fuseLogLine + fuseLogLineLen, room, fmt, ap);
+	if (n > 0) {
+		fuseLogLineLen += (size_t)n < room ? (size_t)n : room - 1;
+	}
+	if (fuseLogLineLen > 0 && (fuseLogLine[fuseLogLineLen - 1] == '\n'
+			|| fuseLogLineLen == sizeof(fuseLogLine) - 1)) {
+		int verbosity = LOG_DEBUG;
+		if (level <= FUSE_LOG_ERR) {
+			verbosity = LOG_ERROR;
+		} else if (level == FUSE_LOG_WARNING) {
+			verbosity = LOG_WARNING;
+		} else if (level <= FUSE_LOG_INFO) {
+			verbosity = LOG_NOTE;
+		}
+		logPrintf(verbosity, "%s%s", fuseLogLine,
+			fuseLogLine[fuseLogLineLen - 1] == '\n' ? "" : "\n");
+		fuseLogLineLen = 0;
+	}
+	pthread_mutex_unlock(&fuseLogMutex);
 }
 
 int bucse_fuse_main(int argc, char *argv[], const struct fuse_operations *op,
@@ -571,7 +611,8 @@ static void hideCommandLinePassphrase(int argc, char** argv)
 			hideOptionGroupPassphrase(arg + 2);
 		} else if (strcmp(arg, "-r") == 0 || strcmp(arg, "-v") == 0
 				|| strcmp(arg, "-i") == 0 || strcmp(arg, "-P") == 0
-				|| strcmp(arg, "-S") == 0 || strcmp(arg, "-e") == 0) {
+				|| strcmp(arg, "-S") == 0 || strcmp(arg, "-e") == 0
+				|| strcmp(arg, "-l") == 0) {
 			// the next argument is this option's value, not an option
 			i++;
 		}
@@ -603,6 +644,18 @@ int main(int argc, char** argv)
 	// fuse_opt_parse() copied every argument it keeps, so the originals
 	// can be overwritten
 	hideCommandLinePassphrase(argc, argv);
+
+	// before fuse_daemonize(), which sends stdout to /dev/null and changes
+	// the working directory
+	if (conf.logFile != NULL) {
+		if (logOpenFile(conf.logFile) != 0) {
+			recursivelyFreeFilesystem(root);
+			fuse_opt_free_args(&args);
+			confCleanup();
+			return 2;
+		}
+		fuse_set_log_func(fuseLogFunc);
+	}
 
 	if (conf.passphrase != NULL && conf.passphraseFile != NULL) {
 		logPrintf(LOG_ERROR, "give either a passphrase or a passphrase file, not both\n");
@@ -801,5 +854,6 @@ int main(int argc, char** argv)
 
 	fuse_opt_free_args(&args);
 	confCleanup();
+	logCloseFile();
 	return fuse_stat;
 }

@@ -63,6 +63,9 @@ explains the core concepts and the invariants that every change must keep.
   ./bucse-mount -f -v 4 -r testRepoAesGcm mountpoint
   ```
 
+  A mount in the background can log to a file with `-l FILE` (`-o log_file=FILE`)
+  (libfuse's messages go there too).
+
 ## Coding conventions
 
 - Language: C99.

@@ -14,6 +14,8 @@ struct bucse_config {
 	char *snapshot;
 	// bucse-mount -e: the encryption the repository must use, NULL for aes-gcm
 	char *encryption;
+	// bucse-mount -o log_file: log there instead of stdout, or NULL
+	char *logFile;
 	// bucse-init --scrypt-n: the scrypt cost of a new aes-gcm repository, 0
 	// for the default
 	long scryptN;
