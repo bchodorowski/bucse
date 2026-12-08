@@ -1,3 +1,11 @@
+- release 0.2.0, with the features below:
+  - bucse-mount -o log_file=FILE: log to FILE instead of stdout, opened before fuse_daemonize()
+    (which sends stdout to /dev/null), so a mount in the background keeps its log
+  - bucse-mount -o ssh_identity=FILE: the private key for an ssh:// repository, instead of
+    ssh_userauth_publickey_auto() (the ssh agent and the default keys in ~/.ssh)
+  - bucse-mount -o ssh_known_hosts=FILE: the known_hosts file to check the server against,
+    instead of ~/.ssh/known_hosts; an unknown host fails instead of asking on stdin (which may
+    be taken by -P -)
 - docs:
  - README: comparison to other software
  - whitepaper
