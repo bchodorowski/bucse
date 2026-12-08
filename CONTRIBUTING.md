@@ -14,7 +14,8 @@ explains the core concepts and the invariants that every change must keep.
   run it from time to time, not for every commit), or test file names to run
   only those. Tests that start bucse-mount themselves (e.g. to check its
   options) don't use `-s`. Set `BUCSE_TEST_SSH=ssh://host/~/bucseTests` to
-  also test the ssh destination (needs key-based ssh login to the host).
+  also test the ssh destination (needs key-based ssh login to the host;
+  test53 also logs in with an unencrypted key from `~/.ssh`, if there is one).
   Outputs go to `tests/logs/`. The log of a failed test also contains the
   running processes, the test's pid, bucse-mount's valgrind log and its
   output (kept in `tests/tmp/` too). A run can be stopped with Ctrl+C (or SIGTERM):

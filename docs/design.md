@@ -152,6 +152,14 @@ the same visible passphrase entered as other bytes (e.g. an accented letter
 as one code point or as a letter and a combining accent) doesn't open the
 repository.
 
+## ssh login
+
+For an `ssh://` repository, bucse-mount and bucse-init log in with a public
+key: the ssh agent's keys and the default ones in `~/.ssh`, or with `-k FILE`
+(`--ssh-identity=FILE`, `-o ssh_identity=FILE` for bucse-mount) only the
+private key FILE. That key must be unencrypted: bucse doesn't ask for a key's
+passphrase (an encrypted key can be used through the ssh agent).
+
 ## Encryption
 
 `repository.json` names the backend, and it isn't authenticated (nor are

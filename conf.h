@@ -16,6 +16,9 @@ struct bucse_config {
 	char *encryption;
 	// bucse-mount -o log_file: log there instead of stdout, or NULL
 	char *logFile;
+	// -o ssh_identity: the private key for ssh://, or NULL for the ssh agent
+	// and the default keys
+	char *sshIdentity;
 	// bucse-init --scrypt-n: the scrypt cost of a new aes-gcm repository, 0
 	// for the default
 	long scryptN;

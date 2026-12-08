@@ -175,6 +175,7 @@ int main(int argc, char *argv[])
 		{"passphrase-file", required_argument, NULL, 'P'},
 		// long only
 		{"scrypt-n", required_argument, NULL, 'N'},
+		{"ssh-identity", required_argument, NULL, 'k'},
 		{NULL, 0, NULL, 0}
 	};
 
@@ -183,7 +184,7 @@ int main(int argc, char *argv[])
 	confInit();
 
 	int c;
-	while ((c = getopt_long(argc, argv, ":Vhp:P:e:n:c:", longOptions, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, ":Vhp:P:e:k:n:c:", longOptions, NULL)) != -1) {
 		switch (c) {
 			case 'V':
 				fprintf(stdout, "bucse version %s\n", PACKAGE_VERSION);
@@ -212,6 +213,10 @@ int main(int argc, char *argv[])
 						"                           to 1048576 (default 131072: 128 MiB, about\n"
 						"                           0.5 s per mount); lower is faster but makes\n"
 						"                           guessing the passphrase easier\n"
+						"    -k FILE                for an ssh:// repository: log in with the\n"
+						"                           private key FILE only (unencrypted), instead\n"
+						"                           of the ssh agent and the default keys in ~/.ssh\n"
+						"    --ssh-identity=FILE    same as -k FILE\n"
 						"    -n STRING              repository name (default: 'unnamed')\n"
 						"    -c STRING              comment about repository\n"
 				       );
@@ -256,6 +261,15 @@ int main(int argc, char *argv[])
 				}
 				break;
 			}
+			case 'k':
+				free(conf.sshIdentity);
+				conf.sshIdentity = strdup(optarg);
+				if (conf.sshIdentity == NULL) {
+					logPrintf(LOG_ERROR, "strdup(): %s\n", strerror(errno));
+					ret = 1;
+					goto out;
+				}
+				break;
 			case 'n':
 				name = optarg;
 				break;

@@ -127,6 +127,17 @@ static int verify_knownhost(ssh_session session)
 	return 0;
 }
 
+// Encrypted ssh_identity keys aren't supported (the ssh agent can hold
+// one). Without a callback, OpenSSL would ask on the terminal itself.
+static int keyPassphraseCallback(const char *prompt, char *buf, size_t len,
+		int echo, int verify, void *userdata)
+{
+	logPrintf(LOG_ERROR, "the ssh key %s is encrypted, which ssh_identity doesn't "
+		"support; use an unencrypted key, or the ssh agent without ssh_identity\n",
+		conf.sshIdentity);
+	return -1;
+}
+
 // libssh 0.11+ caps each request to the server's limit; older versions
 // don't, so keep to 32 KB, which every server accepts
 #if LIBSSH_VERSION_INT >= SSH_VERSION_INT(0, 11, 0)
@@ -490,8 +501,23 @@ int destSshInit(char* repository)
 	snprintf(repositoryActionsPath, MAX_FILEPATH_LEN, "%s/actions", repositoryPath);
 	snprintf(repositoryStoragePath, MAX_FILEPATH_LEN, "%s/storage", repositoryPath);
 
+	// read before connecting, so that a bad key fails without waiting for
+	// the server
+	ssh_key identity = NULL;
+	if (conf.sshIdentity != NULL) {
+		int rc = ssh_pki_import_privkey_file(conf.sshIdentity, NULL,
+			keyPassphraseCallback, NULL, &identity);
+		if (rc != SSH_OK) {
+			logPrintf(LOG_ERROR, "can't read the ssh key %s%s\n", conf.sshIdentity,
+				rc == SSH_EOF ? ": no such file, or it can't be read" : "");
+			cleanupStrings();
+			return 19;
+		}
+	}
+
 	bucseSshSession = ssh_new();
 	if (bucseSshSession == NULL) {
+		ssh_key_free(identity);
 		cleanupStrings();
 		return 13;
 	}
@@ -507,6 +533,7 @@ int destSshInit(char* repository)
 	{
 		logPrintf(LOG_ERROR, "Error connecting to %s: %s\n", repositoryHost,
 			ssh_get_error(bucseSshSession));
+		ssh_key_free(identity);
 		ssh_free(bucseSshSession);
 		bucseSshSession = NULL;
 		cleanupStrings();
@@ -517,6 +544,7 @@ int destSshInit(char* repository)
 	// For the source code of verify_knownhost(), check previous example
 	if (verify_knownhost(bucseSshSession) < 0)
 	{
+		ssh_key_free(identity);
 		ssh_disconnect(bucseSshSession);
 		ssh_free(bucseSshSession);
 		bucseSshSession = NULL;
@@ -524,8 +552,14 @@ int destSshInit(char* repository)
 		return 15;
 	}
 
-	// Authenticate ourselves
-	rc = ssh_userauth_publickey_auto(bucseSshSession, NULL, NULL);
+	// Authenticate ourselves: with -o ssh_identity only with that key,
+	// otherwise with the ssh agent and the default keys in ~/.ssh
+	if (identity != NULL) {
+		rc = ssh_userauth_publickey(bucseSshSession, NULL, identity);
+		ssh_key_free(identity);
+	} else {
+		rc = ssh_userauth_publickey_auto(bucseSshSession, NULL, NULL);
+	}
 
 	// SSH_AUTH_DENIED: no key was accepted; SSH_AUTH_PARTIAL: the server
 	// wants another method too (e.g. a password), which bucse doesn't do.
@@ -540,6 +574,10 @@ int destSshInit(char* repository)
 			logPrintf(LOG_ERROR, "Authentication failed: %s accepted the key, but "
 				"requires another authentication method too, which bucse "
 				"doesn't support\n", repositoryHost);
+		else if (conf.sshIdentity != NULL)
+			logPrintf(LOG_ERROR, "Authentication failed: %s didn't accept the key "
+				"%s (is its public key in ~/.ssh/authorized_keys on the host?)\n",
+				repositoryHost, conf.sshIdentity);
 		else
 			logPrintf(LOG_ERROR, "Authentication failed: %s accepted none of the "
 				"public keys (is the key in ~/.ssh/authorized_keys on the "

@@ -47,6 +47,10 @@ void confCleanup()
 		free(conf.logFile);
 		conf.logFile = NULL;
 	}
+	if (conf.sshIdentity) {
+		free(conf.sshIdentity);
+		conf.sshIdentity = NULL;
+	}
 }
 
 int confIsReadOnly()
