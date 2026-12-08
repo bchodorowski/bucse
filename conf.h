@@ -1,4 +1,4 @@
-#define PACKAGE_VERSION "0.1.1-current"
+#define PACKAGE_VERSION "0.2.0"
 
 struct bucse_config {
 	char *repository;
