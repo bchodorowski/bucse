@@ -13,3 +13,5 @@
   salt; needs an atomic rewrite of repository.json (temporary file + rename) in both destinations
 - listing actions/ compares every listed name with every handled one (findActionName() is a linear
   search), N x M per listing: keep the handled names sorted (binary search) or in a hash set
+- statfs in bucse-mount: report the destination's free space (statvfs() of the repository for local,
+  statvfs@openssh.com for ssh, a large value if unknown); now it reports 0 bytes free
