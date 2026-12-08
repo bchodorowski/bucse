@@ -160,6 +160,14 @@ key: the ssh agent's keys and the default ones in `~/.ssh`, or with `-k FILE`
 private key FILE. That key must be unencrypted: bucse doesn't ask for a key's
 passphrase (an encrypted key can be used through the ssh agent).
 
+The server's host key is checked against `~/.ssh/known_hosts` (and
+`/etc/ssh/ssh_known_hosts`); an unknown host is asked about if stdin is a
+terminal, and added to `~/.ssh/known_hosts` if accepted, and fails otherwise
+(stdin may hold the passphrase, with `-P -`). With `-H FILE`
+(`--ssh-known-hosts=FILE`, `-o ssh_known_hosts=FILE` for bucse-mount) it is
+checked against FILE only, and an unknown host always fails; FILE is never
+written.
+
 ## Encryption
 
 `repository.json` names the backend, and it isn't authenticated (nor are

@@ -199,6 +199,10 @@ static struct fuse_opt bucse_opts[] = {
 	BUCSE_OPT("-k %s", sshIdentity, 0),
 	// see --passphrase-file=
 	BUCSE_OPT("--ssh-identity=%s", sshIdentity, 0),
+	BUCSE_OPT("ssh_known_hosts=%s", sshKnownHosts, 0),
+	BUCSE_OPT("-H %s", sshKnownHosts, 0),
+	// see --passphrase-file=
+	BUCSE_OPT("--ssh-known-hosts=%s", sshKnownHosts, 0),
 
 	FUSE_OPT_KEY("-V",             KEY_VERSION),
 	FUSE_OPT_KEY("--version",      KEY_VERSION),
@@ -269,7 +273,9 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"                           a repository with another one, since the server\n"
 				"                           could change it to a weaker one\n"
 				"    -e STRING              same as '-oencryption=STRING'\n"
-				"    --encryption=STRING    same as '-oencryption=STRING'\n"
+				"    --encryption=STRING    same as '-oencryption=STRING'\n");
+		// two strings: C99 compilers needn't support longer ones
+		fprintf(stdout,
 				"    -o log_file=FILE       log to FILE (appended to) instead of stdout,\n"
 				"                           also when running in the background\n"
 				"    -l FILE                same as '-olog_file=FILE'\n"
@@ -278,7 +284,14 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"                           private key FILE only (unencrypted), instead of\n"
 				"                           the ssh agent and the default keys in ~/.ssh\n"
 				"    -k FILE                same as '-ossh_identity=FILE'\n"
-				"    --ssh-identity=FILE    same as '-ossh_identity=FILE'\n");
+				"    --ssh-identity=FILE    same as '-ossh_identity=FILE'\n"
+				"    -o ssh_known_hosts=FILE\n"
+				"                           for an ssh:// repository: check the server's\n"
+				"                           host key against FILE only, instead of\n"
+				"                           ~/.ssh/known_hosts; an unknown host fails\n"
+				"                           instead of being asked about\n"
+				"    -H FILE                same as '-ossh_known_hosts=FILE'\n"
+				"    --ssh-known-hosts=FILE same as '-ossh_known_hosts=FILE'\n");
 		exit(0);
 
 	case KEY_VERSION:
@@ -621,7 +634,8 @@ static void hideCommandLinePassphrase(int argc, char** argv)
 		} else if (strcmp(arg, "-r") == 0 || strcmp(arg, "-v") == 0
 				|| strcmp(arg, "-i") == 0 || strcmp(arg, "-P") == 0
 				|| strcmp(arg, "-S") == 0 || strcmp(arg, "-e") == 0
-				|| strcmp(arg, "-l") == 0 || strcmp(arg, "-k") == 0) {
+				|| strcmp(arg, "-l") == 0 || strcmp(arg, "-k") == 0
+				|| strcmp(arg, "-H") == 0) {
 			// the next argument is this option's value, not an option
 			i++;
 		}

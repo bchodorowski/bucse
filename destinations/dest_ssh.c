@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <time.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include <json.h>
 
@@ -88,14 +89,33 @@ static int verify_knownhost(ssh_session session)
 
 			return -1;
 		case SSH_KNOWN_HOSTS_NOT_FOUND:
-			logPrintf(LOG_ERROR, "Could not find known host file.\n"
-				"If you accept the host key here, the file will be"
-				"automatically created.\n");
+			if (conf.sshKnownHosts == NULL) {
+				logPrintf(LOG_ERROR, "Could not find known host file.\n"
+					"If you accept the host key here, the file will be"
+					"automatically created.\n");
+			}
 
 			/* FALL THROUGH to SSH_SERVER_NOT_KNOWN behavior */
 
 		case SSH_KNOWN_HOSTS_UNKNOWN:
+			if (conf.sshKnownHosts != NULL) {
+				// not asked on stdin, which may hold the passphrase (-P -)
+				logPrintf(LOG_ERROR, "the server's host key isn't in the known hosts "
+					"file %s\n", conf.sshKnownHosts);
+				ssh_clean_pubkey_hash(&hash);
+				return -1;
+			}
 			hexa = ssh_get_hexa(hash, hlen);
+			// asked only on a terminal: stdin may hold the passphrase (-P -)
+			if (!isatty(STDIN_FILENO)) {
+				logPrintf(LOG_ERROR, "The server is unknown (public key hash: %s), "
+					"and stdin isn't a terminal to ask whether to trust it; add it "
+					"to ~/.ssh/known_hosts (e.g. log in with ssh once), or give a "
+					"known hosts file with -H\n", hexa);
+				ssh_string_free_char(hexa);
+				ssh_clean_pubkey_hash(&hash);
+				return -1;
+			}
 			logPrintf(LOG_ERROR, "The server is unknown. Do you trust the host key?\n");
 			logPrintf(LOG_ERROR, "Public key hash: %s\n", hexa);
 			ssh_string_free_char(hexa);
@@ -526,6 +546,24 @@ int destSshInit(char* repository)
 	}
 	ssh_options_set(bucseSshSession, SSH_OPTIONS_HOST, repositoryHost);
 	ssh_options_set(bucseSshSession, SSH_OPTIONS_PORT, &port);
+	if (conf.sshKnownHosts != NULL) {
+		// ssh_connect() would read the ssh config only now, and its
+		// UserKnownHostsFile would replace this one; the global file
+		// (/etc/ssh/ssh_known_hosts) is replaced too
+		if (ssh_options_parse_config(bucseSshSession, NULL) != 0
+				|| ssh_options_set(bucseSshSession, SSH_OPTIONS_KNOWNHOSTS,
+					conf.sshKnownHosts) != 0
+				|| ssh_options_set(bucseSshSession, SSH_OPTIONS_GLOBAL_KNOWNHOSTS,
+					conf.sshKnownHosts) != 0) {
+			logPrintf(LOG_ERROR, "setting the known hosts file %s: %s\n",
+				conf.sshKnownHosts, ssh_get_error(bucseSshSession));
+			ssh_key_free(identity);
+			ssh_free(bucseSshSession);
+			bucseSshSession = NULL;
+			cleanupStrings();
+			return 20;
+		}
+	}
 
 	// Connect to server
 	int rc = ssh_connect(bucseSshSession);

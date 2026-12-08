@@ -19,6 +19,9 @@ struct bucse_config {
 	// -o ssh_identity: the private key for ssh://, or NULL for the ssh agent
 	// and the default keys
 	char *sshIdentity;
+	// -o ssh_known_hosts: the only known_hosts file for ssh://, or NULL for
+	// ~/.ssh/known_hosts (and asking about an unknown host)
+	char *sshKnownHosts;
 	// bucse-init --scrypt-n: the scrypt cost of a new aes-gcm repository, 0
 	// for the default
 	long scryptN;

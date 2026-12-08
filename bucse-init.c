@@ -176,6 +176,7 @@ int main(int argc, char *argv[])
 		// long only
 		{"scrypt-n", required_argument, NULL, 'N'},
 		{"ssh-identity", required_argument, NULL, 'k'},
+		{"ssh-known-hosts", required_argument, NULL, 'H'},
 		{NULL, 0, NULL, 0}
 	};
 
@@ -184,7 +185,7 @@ int main(int argc, char *argv[])
 	confInit();
 
 	int c;
-	while ((c = getopt_long(argc, argv, ":Vhp:P:e:k:n:c:", longOptions, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, ":Vhp:P:e:k:H:n:c:", longOptions, NULL)) != -1) {
 		switch (c) {
 			case 'V':
 				fprintf(stdout, "bucse version %s\n", PACKAGE_VERSION);
@@ -217,6 +218,11 @@ int main(int argc, char *argv[])
 						"                           private key FILE only (unencrypted), instead\n"
 						"                           of the ssh agent and the default keys in ~/.ssh\n"
 						"    --ssh-identity=FILE    same as -k FILE\n"
+						"    -H FILE                for an ssh:// repository: check the server's\n"
+						"                           host key against FILE only, instead of\n"
+						"                           ~/.ssh/known_hosts; an unknown host fails\n"
+						"                           instead of being asked about\n"
+						"    --ssh-known-hosts=FILE same as -H FILE\n"
 						"    -n STRING              repository name (default: 'unnamed')\n"
 						"    -c STRING              comment about repository\n"
 				       );
@@ -265,6 +271,15 @@ int main(int argc, char *argv[])
 				free(conf.sshIdentity);
 				conf.sshIdentity = strdup(optarg);
 				if (conf.sshIdentity == NULL) {
+					logPrintf(LOG_ERROR, "strdup(): %s\n", strerror(errno));
+					ret = 1;
+					goto out;
+				}
+				break;
+			case 'H':
+				free(conf.sshKnownHosts);
+				conf.sshKnownHosts = strdup(optarg);
+				if (conf.sshKnownHosts == NULL) {
 					logPrintf(LOG_ERROR, "strdup(): %s\n", strerror(errno));
 					ret = 1;
 					goto out;
