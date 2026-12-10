@@ -355,6 +355,30 @@ A rejected file, or one that can't be read, is kept in a list and read again
 every `check_interval` seconds without a listing, until it is accepted or
 removed.
 
+### The ssh watch command (stable)
+
+Servers may allow this command and nothing else (a login shell that compares
+the command and runs its own copy), so it is a stable interface: change it only
+together with such servers, and note the change in the release notes.
+bucse-mount sends, as an exec request on its ssh session:
+
+```
+exec sh -c '{ inotifywait -m -e close_write -e moved_to -e delete_self -e move_self --format "%e %f" -- "$1"; kill 0; } & read x; kill 0' sh PATH
+```
+
+- `PATH` is the repository's path from the URL followed by `/actions`
+  (`ssh://HOST/data/repo` -> `/data/repo/actions`; after `/~/` it is
+  relative, e.g. `repo/actions`), in single quotes, each `'` written as
+  `'\''`.
+- bucse-mount expects on stderr, within 5 seconds, `Watches established.`
+  (as inotifywait writes it); otherwise, or if the channel closes, it lists
+  instead. Anything else on stderr is logged.
+- On stdout, a line `EVENTS NAME` per event: inotifywait's comma-separated
+  event names (`CLOSE_WRITE,CLOSE`, `MOVED_TO`, `DELETE_SELF`, ...) and the
+  file name.
+- The command must end, with everything it started, when the channel's
+  stdin is closed (bucse-mount exits or the connection is lost).
+
 ## Concurrent changes
 
 Another client's action never drops local changes that haven't been flushed

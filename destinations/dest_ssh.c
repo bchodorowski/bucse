@@ -1086,6 +1086,7 @@ static int destSshReadActionFile(const char* name, char** buf, size_t* size)
  */
 
 #define WATCH_START_TIMEOUT 5
+// A stable interface: servers may allow exactly this command (see docs/design.md).
 // delete_self and move_self: inotifywait doesn't report IGNORED when the
 // watched directory is removed, and keeps running without a watch
 #define WATCH_SCRIPT "{ inotifywait -m -e close_write -e moved_to -e delete_self -e move_self " \
