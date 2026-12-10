@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <sys/time.h>
 #include <sys/prctl.h>
+#include <sys/statvfs.h>
 
 #include <fuse_lowlevel.h>
 #include <fuse.h>
@@ -53,6 +54,7 @@
 #include "operations/truncate.h"
 #include "operations/utimens.h"
 #include "operations/rename.h"
+#include "operations/statfs.h"
 #include "operations/init.h"
 
 uid_t cachedUid;
@@ -151,6 +153,7 @@ struct fuse_operations bucse_oper = {
 	.utimens = bucse_utimens_guarded,
 	.rename = bucse_rename_guarded,
 	.flush = bucse_flush_guarded,
+	.statfs = bucse_statfs,
 	.init = bucse_init_guarded,
 };
 

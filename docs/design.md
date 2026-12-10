@@ -452,6 +452,14 @@ in memory only, and a renamed entry keeps it until a remount. The ctime is
 shown as the mtime. A directory's mtime doesn't change when entries are added
 to it or removed from it.
 
+## Free space
+
+`statfs` (`df`) reports the space of the filesystem the repository is on:
+`statvfs()` of the repository directory for the local destination,
+`statvfs@openssh.com` for ssh. A server that doesn't support that extension
+gives 1 PiB free, so that programs that check the free space before writing
+don't refuse to. It doesn't account for the encryption overhead.
+
 ## Out-of-order actions
 
 An action file can arrive after actions with later times (a slow upload, a

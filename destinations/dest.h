@@ -27,6 +27,12 @@
 typedef int (*ActionAddedCallback)(char* actionName, char* buf, size_t size);
 typedef void (*FlushActionsAddedCallback)();
 
+// declared here, so that this header needs no include; for statfs
+struct statvfs;
+
+// returned by statfs when the destination can't tell its free space
+#define DEST_STATFS_UNKNOWN 1
+
 typedef struct {
 	int (*init)(char* repository);
 	int (*postInit)();
@@ -45,6 +51,9 @@ typedef struct {
 	// Called about once a second, to find new action files (see
 	// actionFiles.h).
 	int (*tick)();
+	// Fills the space of the filesystem the repository is on. Returns 0,
+	// DEST_STATFS_UNKNOWN, or another non-zero value on error.
+	int (*statfs)(struct statvfs* stbuf);
 } Destination;
 
 // auxiliary function that returns 20 random bytes as a hex string. filename

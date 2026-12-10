@@ -38,6 +38,7 @@ bucse-mount: bucse-mount.o \
 	operations/truncate.o \
 	operations/utimens.o \
 	operations/rename.o \
+	operations/statfs.o \
 	operations/init.o
 	$(CC) -o bucse-mount $(CFLAGS) bucse-mount.o \
 		destinations/dest.o \
@@ -73,6 +74,7 @@ bucse-mount: bucse-mount.o \
 		operations/truncate.o \
 		operations/utimens.o \
 		operations/rename.o \
+		operations/statfs.o \
 		operations/init.o \
 		$(LIBS)
 
@@ -105,6 +107,7 @@ bucse-mount.o: bucse-mount.c \
 	operations/truncate.h \
 	operations/utimens.h \
 	operations/rename.h \
+	operations/statfs.h \
 	operations/init.h
 	$(CC) -c bucse-mount.c $(CFLAGS)
 
@@ -383,6 +386,12 @@ operations/rename.o: operations/rename.c \
 	operations/operations.h
 	$(CC) -c operations/rename.c -o operations/rename.o $(CFLAGS)
 
+operations/statfs.o: operations/statfs.c \
+	operations/statfs.h \
+	log.h \
+	destinations/dest.h
+	$(CC) -c operations/statfs.c -o operations/statfs.o $(CFLAGS)
+
 operations/init.o: operations/init.c \
 	operations/init.h \
 	dynarray.h \
@@ -489,6 +498,7 @@ clean:
 		operations/truncate.o \
 		operations/utimens.o \
 		operations/rename.o \
+		operations/statfs.o \
 		operations/init.o \
 		bucse-init bucse-init.o \
 		tests/bucseEncrypt tests/bucseEncrypt.o

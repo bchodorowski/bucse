@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <fcntl.h>
 #include <dirent.h>
 #include <time.h>
@@ -318,6 +319,8 @@ static sftp_session bucseSftpSession;
 
 // whether the server supports fsync@openssh.com
 static int fsyncSupported;
+// whether the server supports statvfs@openssh.com
+static int statvfsSupported;
 // storage files written since the last action file, not fsync()ed yet
 static ActionNames unsyncedStorageFiles;
 
@@ -661,6 +664,8 @@ int destSshInit(char* repository)
 			"or an action may point to missing blocks\n");
 	}
 
+	statvfsSupported = sftp_extension_supported(bucseSftpSession, "statvfs@openssh.com", "2");
+
 	return 0;
 }
 
@@ -975,6 +980,30 @@ int destSshGetRepositoryFile(char *buf, size_t *size)
 
 	buf[bytesRead] = 0; // null termination
 	*size = bytesRead;
+	return 0;
+}
+
+static int destSshStatfs(struct statvfs* stbuf)
+{
+	if (!statvfsSupported) {
+		return DEST_STATFS_UNKNOWN;
+	}
+	sftp_statvfs_t st = sftp_statvfs(bucseSftpSession, repositoryPath);
+	if (st == NULL) {
+		logPrintf(LOG_ERROR, "destSshStatfs: sftp_statvfs(): %d\n",
+			sftp_get_error(bucseSftpSession));
+		return 1;
+	}
+	stbuf->f_bsize = st->f_bsize;
+	stbuf->f_frsize = st->f_frsize;
+	stbuf->f_blocks = st->f_blocks;
+	stbuf->f_bfree = st->f_bfree;
+	stbuf->f_bavail = st->f_bavail;
+	stbuf->f_files = st->f_files;
+	stbuf->f_ffree = st->f_ffree;
+	stbuf->f_favail = st->f_favail;
+	stbuf->f_namemax = st->f_namemax;
+	sftp_statvfs_free(st);
 	return 0;
 }
 
@@ -1363,6 +1392,8 @@ static int lockedPutRepositoryFile(char *buf, size_t size)
 	{ LOCKED(destSshPutRepositoryFile(buf, size)) }
 static int lockedGetRepositoryFile(char *buf, size_t *size)
 	{ LOCKED(destSshGetRepositoryFile(buf, size)) }
+static int lockedStatfs(struct statvfs* stbuf)
+	{ LOCKED(destSshStatfs(stbuf)) }
 
 static ActionFileSource sshSource = {
 	.listActionFiles = lockedListActionFiles,
@@ -1398,5 +1429,6 @@ Destination destinationSsh = {
 	.setCallbackFlushActionsAdded = actionFilesSetCallbackFlushActionsAdded,
 	.isTickable = destSshIsTickable,
 	.tick = destSshTick,
+	.statfs = lockedStatfs,
 };
 

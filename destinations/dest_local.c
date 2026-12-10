@@ -18,6 +18,7 @@
 #include <sys/types.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/inotify.h>
@@ -658,6 +659,15 @@ int destLocalTick()
 	return actionFilesTick(&localSource);
 }
 
+int destLocalStatfs(struct statvfs* stbuf)
+{
+	if (statvfs(repositoryPath, stbuf) != 0) {
+		logPrintf(LOG_ERROR, "destLocalStatfs: statvfs(): %s\n", strerror(errno));
+		return 1;
+	}
+	return 0;
+}
+
 int destLocalPostInit()
 {
 	return actionFilesPostInit(&localSource);
@@ -679,5 +689,6 @@ Destination destinationLocal = {
 	.setCallbackFlushActionsAdded = actionFilesSetCallbackFlushActionsAdded,
 	.isTickable = destLocalIsTickable,
 	.tick = destLocalTick,
+	.statfs = destLocalStatfs,
 };
 
