@@ -7,7 +7,9 @@
 # writes an action file under its final name, so a newer one may still be
 # being uploaded, and packing (and removing) it then would lose the action.
 #
-# Usage: bucse-archive REPOSITORY
+# Usage: bucse-archive [-m N] REPOSITORY
+#   -m N, --min-files=N  pack only if there are at least N action files to
+#                        pack (default 500); otherwise do nothing
 #   REPOSITORY is given the same way as to bucse-mount:
 #     PATH or file://PATH              a local repository
 #     ssh://[USER@]HOST[:PORT]/PATH    a repository on HOST, reached with ssh;
@@ -17,7 +19,9 @@
 #   find, tar, xargs (with -print0 / --null / -0) and sync.
 
 usage() {
-	echo "Usage: $0 REPOSITORY" >&2
+	echo "Usage: $0 [-m N] REPOSITORY" >&2
+	echo "  -m N, --min-files=N: pack only if there are at least N action files" >&2
+	echo "    to pack (default 500)" >&2
 	echo "  REPOSITORY: PATH, file://PATH or ssh://[USER@]HOST[:PORT]/PATH" >&2
 	echo "  (ssh://HOST/~/PATH for a path relative to the home directory)" >&2
 	exit 2
@@ -59,7 +63,8 @@ archiveSsh() {
 	[ -n "$path" ] || path="."
 
 	# file:// so that the remote side never takes the path for an ssh one
-	ssh ${port:+-p "$port"} -- "$host" sh -s -- "$(quote "file://$path")" < "$0"
+	ssh ${port:+-p "$port"} -- "$host" sh -s -- -m "$minFiles" \
+		"$(quote "file://$path")" < "$0"
 }
 
 archiveLocal() {
@@ -87,6 +92,11 @@ archiveLocal() {
 		echo "No action files older than 5 minutes to pack"
 		exit 0
 	fi
+	count="$(tr -cd '\000' < "$tmplist" | wc -c)" || exit 1
+	if [ "$count" -lt "$minFiles" ]; then
+		echo "Only $count action files older than 5 minutes to pack, fewer than $minFiles: nothing done"
+		exit 0
+	fi
 
 	# the tar file and its directory entry are on disk before the packed
 	# files are removed
@@ -100,7 +110,22 @@ archiveLocal() {
 	echo "Created archive: $archive"
 }
 
+minFiles=500
+while [ $# -gt 1 ]; do
+	case "$1" in
+		-m) [ $# -gt 2 ] || usage; minFiles="$2"; shift 2 ;;
+		--min-files=*) minFiles="${1#--min-files=}"; shift ;;
+		--) shift; break ;;
+		*) usage ;;
+	esac
+done
 [ $# -eq 1 ] || usage
+case "$1" in
+	-*) usage ;;
+esac
+case "$minFiles" in
+	''|*[!0-9]*) echo "Invalid minimum number of files: $minFiles" >&2; usage ;;
+esac
 
 case "$1" in
 	ssh://*) archiveSsh "$1" ;;

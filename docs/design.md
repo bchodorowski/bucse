@@ -62,7 +62,9 @@ Ranked: when goals conflict, the higher one wins.
   files of a repository (a local path, `file://` or `ssh://`, as for
   `bucse-mount -r`) into one tar file and removes them. Only files last
   modified more than 5 minutes ago are packed, since a newer one may still be
-  being uploaded (action files are written under their final name). The tar
+  being uploaded (action files are written under their final name), and only
+  if there are at least `-m N` (`--min-files=N`, default 500) of them;
+  otherwise it does nothing, since a small tar file gains little. The tar
   file is written under a name that starts with a dot (bucse-mount ignores
   such files) and renamed when complete. A client that has the repository
   mounted meanwhile already has the packed actions: when it reads the tar

@@ -12,7 +12,8 @@
 # starts with a dot, and renames it when it is complete). Files whose name
 # starts with a dot (ignored by bucse-mount, e.g. a temporary tar file left by
 # an interrupted run) aren't packed. A directory that isn't a repository is
-# refused, and nothing in it removed.
+# refused, and nothing in it removed. Nothing is packed if there are fewer
+# action files to pack than the minimum (-m N, --min-files=N, default 500).
 
 import bucseTests
 import os
@@ -25,8 +26,8 @@ pid = bucseTests.pid
 repo = "%s/test_%d_repo" % (bucseTests.argRepoPath, pid)
 
 
-def archive(repoArg):
-    return subprocess.run(["../bucse-archive", repoArg], capture_output=True)
+def archive(repoArg, minArgs = ["-m", "1"]):
+    return subprocess.run(["../bucse-archive"] + minArgs + [repoArg], capture_output=True)
 
 
 def actionFiles():
@@ -45,8 +46,8 @@ def ageActions():
         subprocess.run(["sh", "-c", command % "\"$1\"", "sh", repo + "/actions"], check=True)
 
 
-def checkArchive(repoArg, expectedTars, expectedKept = set()):
-    p = archive(repoArg)
+def checkArchive(repoArg, expectedTars, expectedKept = set(), minArgs = ["-m", "1"]):
+    p = archive(repoArg, minArgs)
     if p.returncode != 0:
         raise Exception("bucse-archive failed: %s" % p.stderr.decode())
     names = bucseTests.listRepoDir("actions")
@@ -125,6 +126,22 @@ if not bucseTests.parseSshRepoPath():
     ageActions()
     checkArchive("file://" + os.path.abspath(repo), 7)
     bucseTests.verifyWithMirror()
+
+# fewer action files than the minimum (the default, or one given): nothing
+# is packed
+makeChanges()
+ageActions()
+pending = actionFiles()
+tars = len(bucseTests.listRepoDir("actions")) - len(pending)
+checkArchive(repo, tars, pending, [])
+checkArchive(repo, tars, pending, ["-m", str(len(pending) + 1)])
+# as many as the minimum: packed
+checkArchive(repo, tars + 1, set(), ["--min-files=%d" % len(pending)])
+bucseTests.verifyWithMirror()
+
+# an invalid minimum is refused
+if archive(repo, ["-m", "x"]).returncode == 0:
+    raise Exception("bucse-archive didn't refuse an invalid minimum")
 
 # not a repository: refused, its files are kept
 notRepo = "tmp/test37_notRepo_%d" % pid
