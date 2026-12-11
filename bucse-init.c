@@ -160,12 +160,40 @@ static int initRepo(char* repository, char* passphrase, char* encryptionStr,
 	return res;
 }
 
+// --check: 0 if there is a repository, 1 if there isn't, 2 if that can't be
+// told (a stable interface, see design.md)
+static int checkRepo(char* repository)
+{
+	char* realPath = NULL;
+	getDestinationByPathPrefix(&destination, &realPath, repository);
+	if (realPath == NULL) {
+		logPrintf(LOG_ERROR, "checkRepo: %s\n", strerror(errno));
+		return 2;
+	}
+	int err = destination->init(realPath);
+	free(realPath);
+	if (err != 0) {
+		logPrintf(LOG_ERROR, "destination->init(): %d\n", err);
+		return 2;
+	}
+	err = destination->checkRepository();
+	destination->shutdown();
+	if (err == 0) {
+		return 0;
+	}
+	return err == DEST_NO_REPOSITORY ? 1 : 2;
+}
+
 int main(int argc, char *argv[])
 {
 	char *encryptionStr = "aes-gcm";
 	char *name = NULL;
 	char *comment = NULL;
 	int ret = 0;
+	int check = 0;
+	// an option error, or options --check doesn't take
+	int badOptions = 0;
+	int initOptions = 0;
 
 	// no core dumps (nor ptrace by other processes of the user): memory
 	// holds the passphrase and the keys
@@ -177,6 +205,8 @@ int main(int argc, char *argv[])
 		{"scrypt-n", required_argument, NULL, 'N'},
 		{"ssh-identity", required_argument, NULL, 'k'},
 		{"ssh-known-hosts", required_argument, NULL, 'H'},
+		{"check", no_argument, NULL, 'C'},
+		{"ssh-no-ask", no_argument, NULL, 'A'},
 		{NULL, 0, NULL, 0}
 	};
 
@@ -223,13 +253,22 @@ int main(int argc, char *argv[])
 						"                           ~/.ssh/known_hosts; an unknown host fails\n"
 						"                           instead of being asked about\n"
 						"    --ssh-known-hosts=FILE same as -H FILE\n"
+						"    --ssh-no-ask           for an ssh:// repository: an unknown host\n"
+						"                           fails instead of being asked about\n"
 						"    -n STRING              repository name (default: 'unnamed')\n"
 						"    -c STRING              comment about repository\n"
+						"    --check                only check whether there is a repository\n"
+						"                           (repository.json) at <repository>: exit\n"
+						"                           code 0 if there is, 1 if there isn't, 2 if\n"
+						"                           that can't be told (e.g. ssh fails); takes\n"
+						"                           only -k, -H and --ssh-no-ask, and one\n"
+						"                           repository\n"
 				       );
 				confCleanup();
 				exit(0);
 				break;
 			case 'p':
+				initOptions = 1;
 				if (conf.passphrase != NULL) {
 					wipeMemory(conf.passphrase, strlen(conf.passphrase));
 					free(conf.passphrase);
@@ -239,31 +278,31 @@ int main(int argc, char *argv[])
 				wipeMemory(optarg, strlen(optarg));
 				if (conf.passphrase == NULL) {
 					logPrintf(LOG_ERROR, "strdup(): %s\n", strerror(errno));
-					ret = 1;
-					goto out;
+					badOptions = 1;
 				}
 				break;
 			case 'P':
+				initOptions = 1;
 				free(conf.passphraseFile);
 				conf.passphraseFile = strdup(optarg);
 				if (conf.passphraseFile == NULL) {
 					logPrintf(LOG_ERROR, "strdup(): %s\n", strerror(errno));
-					ret = 1;
-					goto out;
+					badOptions = 1;
 				}
 				break;
 			case 'e':
+				initOptions = 1;
 				encryptionStr = optarg;
 				break;
 			case 'N': {
+				initOptions = 1;
 				char* end;
 				errno = 0;
 				conf.scryptN = strtol(optarg, &end, 10);
 				// the range is checked when the keys are created
 				if (errno != 0 || *end != 0 || end == optarg || conf.scryptN <= 0) {
 					logPrintf(LOG_ERROR, "Invalid --scrypt-n: %s\n", optarg);
-					ret = 1;
-					goto out;
+					badOptions = 1;
 				}
 				break;
 			}
@@ -272,8 +311,7 @@ int main(int argc, char *argv[])
 				conf.sshIdentity = strdup(optarg);
 				if (conf.sshIdentity == NULL) {
 					logPrintf(LOG_ERROR, "strdup(): %s\n", strerror(errno));
-					ret = 1;
-					goto out;
+					badOptions = 1;
 				}
 				break;
 			case 'H':
@@ -281,23 +319,30 @@ int main(int argc, char *argv[])
 				conf.sshKnownHosts = strdup(optarg);
 				if (conf.sshKnownHosts == NULL) {
 					logPrintf(LOG_ERROR, "strdup(): %s\n", strerror(errno));
-					ret = 1;
-					goto out;
+					badOptions = 1;
 				}
 				break;
 			case 'n':
+				initOptions = 1;
 				name = optarg;
 				break;
 			case 'c':
+				initOptions = 1;
 				comment = optarg;
+				break;
+			case 'C':
+				check = 1;
+				break;
+			case 'A':
+				conf.sshNoAsk = 1;
 				break;
 			case ':':
 				if (optopt == 0)
 					logPrintf(LOG_ERROR, "Option %s requires an argument.\n", argv[optind - 1]);
 				else
 					logPrintf(LOG_ERROR, "Option -%c requires an argument.\n", optopt);
-				ret = 1;
-				goto out;
+				badOptions = 1;
+				break;
 			case '?':
 				if (optopt == 0)
 					logPrintf(LOG_ERROR, "Unknown option `%s'.\n", argv[optind - 1]);
@@ -305,11 +350,28 @@ int main(int argc, char *argv[])
 					logPrintf(LOG_ERROR, "Unknown option `-%c'.\n", optopt);
 				else
 					logPrintf(LOG_ERROR, "Unknown option character `\\x%x'.\n", optopt);
-				ret = 1;
-				goto out;
+				badOptions = 1;
+				break;
 			default:
 				abort ();
 		}
+	}
+
+	if (check) {
+		if (badOptions || initOptions || argc - optind != 1) {
+			if (!badOptions) {
+				logPrintf(LOG_ERROR, "--check takes only -k, -H and --ssh-no-ask, and one "
+					"repository\n");
+			}
+			ret = 2;
+		} else {
+			ret = checkRepo(argv[optind]);
+		}
+		goto out;
+	}
+	if (badOptions) {
+		ret = 1;
+		goto out;
 	}
 
 	if (conf.passphrase != NULL && conf.passphraseFile != NULL) {

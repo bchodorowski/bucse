@@ -56,7 +56,9 @@ Ranked: when goals conflict, the higher one wins.
 
 ## Architecture in brief
 
-- `bucse-init` - the program that initialises a repository.
+- `bucse-init` - the program that initialises a repository. With
+  `--check` it only tells whether there is one (see "Checking for a
+  repository").
 - `bucse-mount` - the program that mounts a repository.
 - `bucse-archive REPOSITORY` - a maintenance tool that packs the action
   files of a repository (a local path, `file://` or `ssh://`, as for
@@ -165,10 +167,32 @@ passphrase (an encrypted key can be used through the ssh agent).
 The server's host key is checked against `~/.ssh/known_hosts` (and
 `/etc/ssh/ssh_known_hosts`); an unknown host is asked about if stdin is a
 terminal, and added to `~/.ssh/known_hosts` if accepted, and fails otherwise
-(stdin may hold the passphrase, with `-P -`). With `-H FILE`
+(stdin may hold the passphrase, with `-P -`); with `bucse-init --ssh-no-ask`
+it always fails. With `-H FILE`
 (`--ssh-known-hosts=FILE`, `-o ssh_known_hosts=FILE` for bucse-mount) it is
 checked against FILE only, and an unknown host always fails; FILE is never
 written.
+
+## Checking for a repository (stable)
+
+`bucse-init --check REPOSITORY` tells whether there is a repository at
+REPOSITORY (a local path, `file://` or `ssh://`), e.g. for a setup tool that
+decides whether to create one or mount it. Other programs rely on it, so it
+is a stable interface: change it only in a backwards compatible way, and
+note the change in the release notes.
+
+- It only checks whether `repository.json` exists (a `stat`, over sftp for
+  `ssh://`): it reads nothing, writes nothing, and needs no passphrase.
+- It takes only `-k`, `-H` and `--ssh-no-ask` (see "ssh login") and exactly
+  one repository. A program without a terminal for the user should give
+  `--ssh-no-ask`, so that an unknown host fails (exit code 2) instead of
+  being asked about.
+- The exit code: 0 if `repository.json` exists, 1 if it doesn't (also when a
+  directory on the path doesn't exist, or is a file), 2 if that can't be
+  told (e.g. the ssh login fails, the host key is unknown or a directory
+  can't be read) or the options are wrong.
+- What it prints (errors, on stdout) is for people, not part of the
+  interface.
 
 ## Lost ssh connection
 

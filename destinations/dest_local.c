@@ -377,6 +377,19 @@ int destLocalAddActionFile(char* filename, char *buf, size_t size,
 	return 0;
 }
 
+int destLocalCheckRepository()
+{
+	struct stat s;
+	if (stat(repositoryJsonFilePath, &s) == 0) {
+		return 0;
+	}
+	if (errno == ENOENT || errno == ENOTDIR) {
+		return DEST_NO_REPOSITORY;
+	}
+	logPrintf(LOG_ERROR, "can't check %s: %s\n", repositoryJsonFilePath, strerror(errno));
+	return 2;
+}
+
 int destLocalPutRepositoryJsonFile(char *buf, size_t size)
 {
 	int res = writeWholeFile(repositoryJsonFilePath, buf, size, 1);
@@ -679,6 +692,7 @@ Destination destinationLocal = {
 	.postInit = destLocalPostInit,
 	.shutdown = destLocalShutdown,
 	.createDirs = destLocalCreateDirs,
+	.checkRepository = destLocalCheckRepository,
 	.putStorageFile = destLocalPutStorageFile,
 	.getStorageFile = destLocalGetStorageFile,
 	.addActionFile = destLocalAddActionFile,

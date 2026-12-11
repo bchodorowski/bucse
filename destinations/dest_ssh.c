@@ -140,6 +140,14 @@ static int verify_knownhost(ssh_session session, int interactive)
 				return -1;
 			}
 			hexa = ssh_get_hexa(hash, hlen);
+			if (conf.sshNoAsk) {
+				logPrintf(LOG_ERROR, "The server is unknown (public key hash: %s); "
+					"add it to ~/.ssh/known_hosts (e.g. log in with ssh once), or "
+					"give a known hosts file with -H\n", hexa);
+				ssh_string_free_char(hexa);
+				ssh_clean_pubkey_hash(&hash);
+				return -1;
+			}
 			// asked only on a terminal: stdin may hold the passphrase (-P -)
 			if (!isatty(STDIN_FILENO)) {
 				logPrintf(LOG_ERROR, "The server is unknown (public key hash: %s), "
@@ -820,6 +828,22 @@ int destSshCreateDirs()
 	}
 
 	return 0;
+}
+
+static int destSshCheckRepository()
+{
+	sftp_attributes s = sftp_stat(bucseSftpSession, repositoryJsonFilePath);
+	if (s != NULL) {
+		sftp_attributes_free(s);
+		return 0;
+	}
+	// the server reports a missing directory on the path (ENOTDIR) the same way
+	int err = sftp_get_error(bucseSftpSession);
+	if (err == SSH_FX_NO_SUCH_FILE) {
+		return DEST_NO_REPOSITORY;
+	}
+	logPrintf(LOG_ERROR, "can't check %s: sftp error %d\n", repositoryJsonFilePath, err);
+	return 2;
 }
 
 int destSshPutStorageFile(const char* filename, char *buf, size_t size)
@@ -1584,6 +1608,8 @@ static int lockedWatchAgain()
 }
 static int lockedCreateDirs()
 	{ LOCKED(destSshCreateDirs()) }
+static int lockedCheckRepository()
+	{ LOCKED_RETRY(destSshCheckRepository()) }
 static int lockedPutStorageFile(const char* filename, char *buf, size_t size)
 	{ LOCKED(destSshPutStorageFile(filename, buf, size)) }
 static int lockedGetStorageFile(const char* filename, char *buf, size_t *size)
@@ -1655,6 +1681,7 @@ Destination destinationSsh = {
 	.postInit = destSshPostInit,
 	.shutdown = destSshShutdown,
 	.createDirs = lockedCreateDirs,
+	.checkRepository = lockedCheckRepository,
 	.putStorageFile = lockedPutStorageFile,
 	.getStorageFile = lockedGetStorageFile,
 	.addActionFile = lockedAddActionFile,

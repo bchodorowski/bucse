@@ -13,7 +13,3 @@
   salt; needs an atomic rewrite of repository.json (temporary file + rename) in both destinations
 - listing actions/ compares every listed name with every handled one (findActionName() is a linear
   search), N x M per listing: keep the handled names sorted (binary search) or in a hash set
-- bucse-init --check REPOSITORY (with -k/-H, no passphrase): whether a
-  repository exists there; exit 0 exists, 1 no repository, 2 can't tell (e.g.
-  ssh fails); reads nothing but whether repository.json is there; a stable
-  interface (document it in design.md like the ssh watch command)

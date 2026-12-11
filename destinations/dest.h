@@ -35,11 +35,17 @@ struct statvfs;
 // returned by statfs when the destination can't tell its free space
 #define DEST_STATFS_UNKNOWN 1
 
+// returned by checkRepository when there is no repository.json
+#define DEST_NO_REPOSITORY 1
+
 typedef struct {
 	int (*init)(char* repository);
 	int (*postInit)();
 	void (*shutdown)();
 	int (*createDirs)();
+	// Whether repository.json exists (it isn't read): 0, DEST_NO_REPOSITORY,
+	// or another non-zero value if that can't be told.
+	int (*checkRepository)();
 	int (*putStorageFile)(const char* filename, char *buf, size_t size);
 	int (*getStorageFile)(const char* filename, char *buf, size_t *size);
 	// blocksConnection: what getConnectionId() returned before the blocks
