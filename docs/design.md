@@ -168,6 +168,46 @@ terminal, and added to `~/.ssh/known_hosts` if accepted, and fails otherwise
 checked against FILE only, and an unknown host always fails; FILE is never
 written.
 
+## Lost ssh connection
+
+bucse-mount reconnects when the ssh connection is lost (e.g. a network
+failure, or the server restarted), with the same login: the `-k` key is kept
+in memory for that, and the ssh agent must still be running. On a reconnect
+an unknown host key is never asked about: it fails, like a changed one.
+
+- **Noticing it:** the TCP connection has keepalives and a 30-second
+  `TCP_USER_TIMEOUT`, so a connection that silently stopped working (no
+  reply, no reset) is closed within about 30 seconds instead of minutes,
+  and so is the connect timeout. An operation waits for it meanwhile (and so
+  does every other one that needs the server, since transfers go one at a
+  time; with `bucseMutex` held, if it writes an action file). Through a
+  `ProxyCommand` the options can't be set.
+- **Reconnecting:** after a call fails, if the connection (or the sftp
+  channel) was closed, it is dropped, and a new one is made at once. A call
+  that changes nothing (reading a block or an action file, listing,
+  `statfs`) is then run again, so the operation doesn't fail. If connecting
+  fails, the next operation or tick tries again, but not within 5 seconds of
+  the last try; until then operations that need the server fail with `EIO`
+  at once. Operations that need only the tree (`stat`, `readdir`, reads of
+  cached blocks) work all along.
+- **Action files:** the connection may be lost after the server has received
+  part of an action file, or all of it. It is then written again under the
+  same name, over a new connection, so that no truncated file is left behind
+  (other clients reject a truncated one, and read it again later; one that
+  already applied it drops the copy as a duplicate).
+- **Blocks:** blocks are synced only just before the action file that uses
+  them (see "Durability"), so blocks written over a lost connection may be
+  lost too, e.g. if the server crashed. A flush notes the connection before
+  writing its blocks, and its action file is refused if bucse-mount
+  reconnected since: the flush fails (`close()` returns `EIO`) and its data
+  stays in memory, to be written by the file's next flush. A block
+  written during an action file write that is retried was synced before.
+- **Watch:** a watch that was running is started again after a reconnect,
+  and `actions/` is listed, for the files written meanwhile.
+
+A local change whose flush failed is written only by the file's next flush
+(e.g. the next `close()` after writing to it), and is lost on unmount.
+
 ## Encryption
 
 `repository.json` names the backend, and it isn't authenticated (nor are
@@ -344,7 +384,8 @@ watch (`-o no_watch`, the destination can't watch, or starting it failed) it
 is listed every `check_interval` seconds (`-i`, default 10). If the watch
 fails later (e.g. `actions/` was removed or moved, or inotifywait exited),
 bucse-mount lists at once and then every `check_interval` seconds, until it is
-remounted.
+remounted, or, for ssh, until it reconnects after a lost connection (see
+"Lost ssh connection").
 
 inotify only sees changes made through the local kernel: when other clients
 write to the repository over a network filesystem (NFS, SMB, sshfs, ...),
@@ -514,7 +555,8 @@ Other locks, always taken after `bucseMutex`, never the other way round:
 - the block mutex (`operations.c`): the cache, and the blocks being fetched.
   A block is fetched once; other threads that need it wait for it.
 - the ssh mutex (`dest_ssh.c`): a libssh session must not be used by two
-  threads at once, so ssh transfers still go one at a time. With libssh
+  threads at once, so ssh transfers still go one at a time. A reconnect is
+  done with it held. With libssh
   0.11 or newer, a transfer sends up to 16 sftp requests before it waits for
   a reply, so it takes about one round trip instead of one per request
   (older versions send one 32 KB request at a time).

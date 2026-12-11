@@ -16,6 +16,8 @@
  * How new action files are found is shared, see actionFiles.h.
  */
 
+// needs <stddef.h>, <stdint.h>
+
 #define MAX_FILEPATH_LEN 1024
 
 #define MAX_ACTION_LEN (1024 * 1024)
@@ -40,7 +42,12 @@ typedef struct {
 	int (*createDirs)();
 	int (*putStorageFile)(const char* filename, char *buf, size_t size);
 	int (*getStorageFile)(const char* filename, char *buf, size_t *size);
-	int (*addActionFile)(char* filename, char *buf, size_t size);
+	// blocksConnection: what getConnectionId() returned before the blocks
+	// the action uses were written, or 0 if it uses no new blocks. The
+	// action is refused if the destination reconnected since then, as the
+	// blocks may have been lost.
+	int (*addActionFile)(char* filename, char *buf, size_t size,
+		uint64_t blocksConnection);
 	int (*putRepositoryJsonFile)(char *buf, size_t size);
 	int (*getRepositoryJsonFile)(char *buf, size_t *size);
 	int (*putRepositoryFile)(char *buf, size_t size);
@@ -54,6 +61,9 @@ typedef struct {
 	// Fills the space of the filesystem the repository is on. Returns 0,
 	// DEST_STATFS_UNKNOWN, or another non-zero value on error.
 	int (*statfs)(struct statvfs* stbuf);
+	// Returns a number (not 0) that changes whenever the destination
+	// reconnects. NULL if it never does.
+	uint64_t (*getConnectionId)();
 } Destination;
 
 // auxiliary function that returns 20 random bytes as a hex string. filename

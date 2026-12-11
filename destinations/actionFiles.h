@@ -12,7 +12,8 @@
  *   conf.fullCheckInterval seconds, in case the watch missed something.
  * - Without one (the destination can't watch, starting the watch failed,
  *   -o no_watch, or the watch failed later), the directory is listed every
- *   conf.checkInterval seconds.
+ *   conf.checkInterval seconds, until the destination asks for the watch to
+ *   be started again (watchAgain(), e.g. after it reconnected).
  * - A rejected file (or one that couldn't be read) is read again every
  *   conf.checkInterval seconds, without a listing, until it is accepted or
  *   removed.
@@ -66,6 +67,9 @@ typedef struct {
 	int (*pollWatch)(ActionNames* names);
 	// Stops the watch. Called after a successful startWatch() only.
 	void (*stopWatch)();
+	// Returns 1 if a watch that failed should be started again (e.g. the
+	// destination reconnected). NULL if never.
+	int (*watchAgain)();
 } ActionFileSource;
 
 int actionFilesSetCallbackActionAdded(ActionAddedCallback callback);

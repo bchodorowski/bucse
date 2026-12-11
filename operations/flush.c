@@ -333,7 +333,8 @@ static int writeBlocks(FilesystemFile* file, const FlushPlan* plan, char* newCon
 
 // Writes the action for the new content (it takes newContent, also when it
 // fails) and updates the file.
-static int commitFlush(FilesystemFile* file, const FlushPlan* plan, char* newContent)
+static int commitFlush(FilesystemFile* file, const FlushPlan* plan, char* newContent,
+	uint64_t blocksConnection)
 {
 	// another client may have removed the file's directory
 	if (recreatePendingDirs(file->parentDir) != 0) {
@@ -363,7 +364,7 @@ static int commitFlush(FilesystemFile* file, const FlushPlan* plan, char* newCon
 	newAction->size = plan->newSize;
 	newAction->blockSize = plan->newBlockSize;
 
-	if (encryptAndAddActionFile(newAction) != 0) {
+	if (encryptAndAddBlocksActionFile(newAction, blocksConnection) != 0) {
 		logPrintf(LOG_ERROR, "flushFile: encryptAndAddActionFile failed\n");
 		free(newContent);
 		free(newAction->path);
@@ -429,11 +430,18 @@ static int doFlushFile(FilesystemFile* file, int unlock)
 		}
 	}
 
+	// 0: no new blocks
+	uint64_t blocksConnection = 0;
 	if (plan.blocksToWrite == NULL) {
 		if (newContent) {
 			memcpy(newContent, file->content, plan.newContentLen * MAX_STORAGE_NAME_LEN);
 		}
 	} else {
+		// blocks written before a reconnect may be lost, the action then
+		// fails (see dest.h)
+		if (destination->getConnectionId != NULL) {
+			blocksConnection = destination->getConnectionId();
+		}
 		if (unlock) {
 			file->flushing = 1;
 			flushesRunning++;
@@ -453,7 +461,7 @@ static int doFlushFile(FilesystemFile* file, int unlock)
 		}
 	}
 
-	return commitFlush(file, &plan, newContent);
+	return commitFlush(file, &plan, newContent, blocksConnection);
 }
 
 int flushFile(FilesystemFile* file)

@@ -18,6 +18,9 @@ int encryptAndAddActionFile(Action* newAction);
 // writes all of newActions in one action file, so every client applies
 // them together (or none of them, if the file never gets complete)
 int encryptAndAddActionFiles(Action** newActions, size_t count);
+// for an action that uses blocks written since blocksConnection was taken
+// from destination->getConnectionId() (see dest.h)
+int encryptAndAddBlocksActionFile(Action* newAction, uint64_t blocksConnection);
 
 // Writes an addDirectory action for dir and each of its parents that has
 // pendingCreate set (another client removed them while they held local data),

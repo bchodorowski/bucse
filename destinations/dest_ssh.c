@@ -13,6 +13,9 @@
 #include <time.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 
 #include <json.h>
 
@@ -38,10 +41,33 @@ static char* repositoryStoragePath;
 // how this destination finds new action files, defined below
 static ActionFileSource sshSource;
 
+// a lost connection is noticed within about this many seconds
+#define CONNECTION_TIMEOUT 30
+// a failed reconnect is tried again only after this many seconds
+#define RECONNECT_INTERVAL 5
+// returned when there is no connection
+#define NOT_CONNECTED 100
+// returned by destSshAddActionFile() when the action wasn't written because
+// its blocks may be lost, or couldn't be synced
+#define ACTION_BLOCKS_LOST 7
+#define ACTION_SYNC_FAILED 5
+
+static int sshPort;
+// the ssh_identity key, kept for reconnecting
+static ssh_key sshIdentity;
+// conf.sshKnownHosts as an absolute path: the daemon runs in /
+static char* sshKnownHosts;
+// changes with every connection, 0 before the first one
+static uint64_t connectionId;
+// when the last reconnect failed (CLOCK_MONOTONIC seconds), 0 if it didn't
+static time_t lastConnectFailure;
+// a watch was running when the connection was lost
+static int watchToRestart;
+
 /*
  * copy-paste from https://api.libssh.org/stable/libssh_tutor_guided_tour.html
  */
-static int verify_knownhost(ssh_session session)
+static int verify_knownhost(ssh_session session, int interactive)
 {
 	enum ssh_known_hosts_e state;
 	unsigned char *hash = NULL;
@@ -90,7 +116,7 @@ static int verify_knownhost(ssh_session session)
 
 			return -1;
 		case SSH_KNOWN_HOSTS_NOT_FOUND:
-			if (conf.sshKnownHosts == NULL) {
+			if (sshKnownHosts == NULL && interactive) {
 				logPrintf(LOG_ERROR, "Could not find known host file.\n"
 					"If you accept the host key here, the file will be"
 					"automatically created.\n");
@@ -99,10 +125,17 @@ static int verify_knownhost(ssh_session session)
 			/* FALL THROUGH to SSH_SERVER_NOT_KNOWN behavior */
 
 		case SSH_KNOWN_HOSTS_UNKNOWN:
-			if (conf.sshKnownHosts != NULL) {
+			if (sshKnownHosts != NULL) {
 				// not asked on stdin, which may hold the passphrase (-P -)
 				logPrintf(LOG_ERROR, "the server's host key isn't in the known hosts "
-					"file %s\n", conf.sshKnownHosts);
+					"file %s\n", sshKnownHosts);
+				ssh_clean_pubkey_hash(&hash);
+				return -1;
+			}
+			if (!interactive) {
+				// reconnecting: the key was known when the repository was mounted
+				logPrintf(LOG_ERROR, "the server's host key isn't in the known hosts "
+					"file any more\n");
 				ssh_clean_pubkey_hash(&hash);
 				return -1;
 			}
@@ -405,6 +438,163 @@ static void cleanupStrings() {
 	cleanupString(&repositoryFilePath);
 	cleanupString(&repositoryActionsPath);
 	cleanupString(&repositoryStoragePath);
+	cleanupString(&sshKnownHosts);
+}
+
+// Without these, an operation on a connection that silently stopped working
+// (e.g. the network went down) would wait until TCP gives up, for minutes.
+static void setSocketOptions(ssh_session session)
+{
+	int fd = ssh_get_fd(session);
+	int on = 1;
+	if (setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on)) != 0) {
+		// e.g. a ProxyCommand, whose pipe isn't a socket
+		logPrintf(LOG_DEBUG, "setSocketOptions: SO_KEEPALIVE: %s\n", strerror(errno));
+		return;
+	}
+#ifdef TCP_KEEPIDLE
+	// an idle connection is probed after half the timeout
+	int idle = CONNECTION_TIMEOUT / 2, interval = 5, count = 3;
+	if (setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle)) != 0
+			|| setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval)) != 0
+			|| setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count)) != 0) {
+		logPrintf(LOG_DEBUG, "setSocketOptions: TCP keepalive: %s\n", strerror(errno));
+	}
+#endif
+#ifdef TCP_USER_TIMEOUT
+	// sent data not acknowledged for this long closes the connection
+	unsigned int timeout = CONNECTION_TIMEOUT * 1000;
+	if (setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &timeout, sizeof(timeout)) != 0) {
+		logPrintf(LOG_DEBUG, "setSocketOptions: TCP_USER_TIMEOUT: %s\n", strerror(errno));
+	}
+#endif
+}
+
+// Returns path as an absolute path, in a new malloc()ed string.
+static char* absolutePath(const char* path)
+{
+	char* cwd = path[0] == '/' ? strdup("") : getcwd(NULL, 0);
+	char* result = cwd ? malloc(strlen(cwd) + strlen(path) + 2) : NULL;
+	if (result == NULL) {
+		logPrintf(LOG_ERROR, "absolutePath: %s\n", strerror(errno));
+		free(cwd);
+		return NULL;
+	}
+	sprintf(result, "%s%s%s", cwd, cwd[0] ? "/" : "", path);
+	free(cwd);
+	return result;
+}
+
+// Connects, checks the host key, logs in and starts sftp. interactive: an
+// unknown host may be asked about (only when mounting).
+static int connectSession(int interactive)
+{
+	ssh_session session = ssh_new();
+	if (session == NULL) {
+		logPrintf(LOG_ERROR, "connectSession: ssh_new() failed\n");
+		return 1;
+	}
+	long timeout = CONNECTION_TIMEOUT;
+	if (repositoryUser) {
+		ssh_options_set(session, SSH_OPTIONS_USER, repositoryUser);
+	}
+	ssh_options_set(session, SSH_OPTIONS_HOST, repositoryHost);
+	ssh_options_set(session, SSH_OPTIONS_PORT, &sshPort);
+	ssh_options_set(session, SSH_OPTIONS_TIMEOUT, &timeout);
+	if (sshKnownHosts != NULL) {
+		// ssh_connect() would read the ssh config only now, and its
+		// UserKnownHostsFile would replace this one; the global file
+		// (/etc/ssh/ssh_known_hosts) is replaced too
+		if (ssh_options_parse_config(session, NULL) != 0
+				|| ssh_options_set(session, SSH_OPTIONS_KNOWNHOSTS, sshKnownHosts) != 0
+				|| ssh_options_set(session, SSH_OPTIONS_GLOBAL_KNOWNHOSTS,
+					sshKnownHosts) != 0) {
+			logPrintf(LOG_ERROR, "setting the known hosts file %s: %s\n",
+				sshKnownHosts, ssh_get_error(session));
+			ssh_free(session);
+			return 2;
+		}
+	}
+
+	int rc = ssh_connect(session);
+	if (rc != SSH_OK) {
+		logPrintf(LOG_ERROR, "Error connecting to %s: %s\n", repositoryHost,
+			ssh_get_error(session));
+		ssh_free(session);
+		return 3;
+	}
+	setSocketOptions(session);
+
+	if (verify_knownhost(session, interactive) < 0) {
+		ssh_disconnect(session);
+		ssh_free(session);
+		return 4;
+	}
+
+	// Authenticate ourselves: with -o ssh_identity only with that key,
+	// otherwise with the ssh agent and the default keys in ~/.ssh
+	if (sshIdentity != NULL) {
+		rc = ssh_userauth_publickey(session, NULL, sshIdentity);
+	} else {
+		rc = ssh_userauth_publickey_auto(session, NULL, NULL);
+	}
+
+	// SSH_AUTH_DENIED: no key was accepted; SSH_AUTH_PARTIAL: the server
+	// wants another method too (e.g. a password), which bucse doesn't do.
+	// Either way the session isn't authenticated, and sftp_new() would fail
+	// with a misleading error.
+	if (rc != SSH_AUTH_SUCCESS) {
+		if (rc == SSH_AUTH_ERROR)
+			logPrintf(LOG_ERROR, "Authentication failed: %s\n",
+				ssh_get_error(session));
+		else if (rc == SSH_AUTH_PARTIAL)
+			logPrintf(LOG_ERROR, "Authentication failed: %s accepted the key, but "
+				"requires another authentication method too, which bucse "
+				"doesn't support\n", repositoryHost);
+		else if (conf.sshIdentity != NULL)
+			logPrintf(LOG_ERROR, "Authentication failed: %s didn't accept the key "
+				"%s (is its public key in ~/.ssh/authorized_keys on the host?)\n",
+				repositoryHost, conf.sshIdentity);
+		else
+			logPrintf(LOG_ERROR, "Authentication failed: %s accepted none of the "
+				"public keys (is the key in ~/.ssh/authorized_keys on the "
+				"host?)\n", repositoryHost);
+		ssh_disconnect(session);
+		ssh_free(session);
+		return 5;
+	}
+
+	sftp_session sftp = sftp_new(session);
+	if (sftp == NULL) {
+		logPrintf(LOG_ERROR, "Error allocating SFTP session: %s\n",
+			ssh_get_error(session));
+		ssh_disconnect(session);
+		ssh_free(session);
+		return 6;
+	}
+
+	rc = sftp_init(sftp);
+	if (rc != SSH_OK) {
+		logPrintf(LOG_ERROR, "Error initializing SFTP session: code %d.\n",
+			sftp_get_error(sftp));
+		sftp_free(sftp);
+		ssh_disconnect(session);
+		ssh_free(session);
+		return 7;
+	}
+
+	fsyncSupported = sftp_extension_supported(sftp, "fsync@openssh.com", "1");
+	if (!fsyncSupported && connectionId == 0) {
+		logPrintf(LOG_WARNING, "The server doesn't support fsync@openssh.com: "
+			"after a power loss of the server, the last changes may be lost "
+			"or an action may point to missing blocks\n");
+	}
+	statvfsSupported = sftp_extension_supported(sftp, "statvfs@openssh.com", "2");
+
+	bucseSshSession = session;
+	bucseSftpSession = sftp;
+	connectionId++;
+	return 0;
 }
 
 int destSshInit(char* repository)
@@ -524,147 +714,35 @@ int destSshInit(char* repository)
 	snprintf(repositoryActionsPath, MAX_FILEPATH_LEN, "%s/actions", repositoryPath);
 	snprintf(repositoryStoragePath, MAX_FILEPATH_LEN, "%s/storage", repositoryPath);
 
-	// read before connecting, so that a bad key fails without waiting for
-	// the server
-	ssh_key identity = NULL;
-	if (conf.sshIdentity != NULL) {
-		int rc = ssh_pki_import_privkey_file(conf.sshIdentity, NULL,
-			keyPassphraseCallback, NULL, &identity);
-		if (rc != SSH_OK) {
-			logPrintf(LOG_ERROR, "can't read the ssh key %s%s\n", conf.sshIdentity,
-				rc == SSH_EOF ? ": no such file, or it can't be read" : "");
-			cleanupStrings();
-			return 19;
-		}
-	}
-
-	bucseSshSession = ssh_new();
-	if (bucseSshSession == NULL) {
-		ssh_key_free(identity);
-		cleanupStrings();
-		return 13;
-	}
-	if (repositoryUser) {
-		ssh_options_set(bucseSshSession, SSH_OPTIONS_USER, repositoryUser);
-	}
-	ssh_options_set(bucseSshSession, SSH_OPTIONS_HOST, repositoryHost);
-	ssh_options_set(bucseSshSession, SSH_OPTIONS_PORT, &port);
+	sshPort = port;
 	if (conf.sshKnownHosts != NULL) {
-		// ssh_connect() would read the ssh config only now, and its
-		// UserKnownHostsFile would replace this one; the global file
-		// (/etc/ssh/ssh_known_hosts) is replaced too
-		if (ssh_options_parse_config(bucseSshSession, NULL) != 0
-				|| ssh_options_set(bucseSshSession, SSH_OPTIONS_KNOWNHOSTS,
-					conf.sshKnownHosts) != 0
-				|| ssh_options_set(bucseSshSession, SSH_OPTIONS_GLOBAL_KNOWNHOSTS,
-					conf.sshKnownHosts) != 0) {
-			logPrintf(LOG_ERROR, "setting the known hosts file %s: %s\n",
-				conf.sshKnownHosts, ssh_get_error(bucseSshSession));
-			ssh_key_free(identity);
-			ssh_free(bucseSshSession);
-			bucseSshSession = NULL;
+		sshKnownHosts = absolutePath(conf.sshKnownHosts);
+		if (sshKnownHosts == NULL) {
 			cleanupStrings();
 			return 20;
 		}
 	}
 
-	// Connect to server
-	int rc = ssh_connect(bucseSshSession);
-	if (rc != SSH_OK)
-	{
-		logPrintf(LOG_ERROR, "Error connecting to %s: %s\n", repositoryHost,
-			ssh_get_error(bucseSshSession));
-		ssh_key_free(identity);
-		ssh_free(bucseSshSession);
-		bucseSshSession = NULL;
+	// read before connecting, so that a bad key fails without waiting for
+	// the server
+	if (conf.sshIdentity != NULL) {
+		int rc = ssh_pki_import_privkey_file(conf.sshIdentity, NULL,
+			keyPassphraseCallback, NULL, &sshIdentity);
+		if (rc != SSH_OK) {
+			logPrintf(LOG_ERROR, "can't read the ssh key %s%s\n", conf.sshIdentity,
+				rc == SSH_EOF ? ": no such file, or it can't be read" : "");
+			sshIdentity = NULL;
+			cleanupStrings();
+			return 19;
+		}
+	}
+
+	if (connectSession(1) != 0) {
+		ssh_key_free(sshIdentity);
+		sshIdentity = NULL;
 		cleanupStrings();
 		return 14;
 	}
-
-	// Verify the server's identity
-	// For the source code of verify_knownhost(), check previous example
-	if (verify_knownhost(bucseSshSession) < 0)
-	{
-		ssh_key_free(identity);
-		ssh_disconnect(bucseSshSession);
-		ssh_free(bucseSshSession);
-		bucseSshSession = NULL;
-		cleanupStrings();
-		return 15;
-	}
-
-	// Authenticate ourselves: with -o ssh_identity only with that key,
-	// otherwise with the ssh agent and the default keys in ~/.ssh
-	if (identity != NULL) {
-		rc = ssh_userauth_publickey(bucseSshSession, NULL, identity);
-		ssh_key_free(identity);
-	} else {
-		rc = ssh_userauth_publickey_auto(bucseSshSession, NULL, NULL);
-	}
-
-	// SSH_AUTH_DENIED: no key was accepted; SSH_AUTH_PARTIAL: the server
-	// wants another method too (e.g. a password), which bucse doesn't do.
-	// Either way the session isn't authenticated, and sftp_new() would fail
-	// with a misleading error.
-	if (rc != SSH_AUTH_SUCCESS)
-	{
-		if (rc == SSH_AUTH_ERROR)
-			logPrintf(LOG_ERROR, "Authentication failed: %s\n",
-				ssh_get_error(bucseSshSession));
-		else if (rc == SSH_AUTH_PARTIAL)
-			logPrintf(LOG_ERROR, "Authentication failed: %s accepted the key, but "
-				"requires another authentication method too, which bucse "
-				"doesn't support\n", repositoryHost);
-		else if (conf.sshIdentity != NULL)
-			logPrintf(LOG_ERROR, "Authentication failed: %s didn't accept the key "
-				"%s (is its public key in ~/.ssh/authorized_keys on the host?)\n",
-				repositoryHost, conf.sshIdentity);
-		else
-			logPrintf(LOG_ERROR, "Authentication failed: %s accepted none of the "
-				"public keys (is the key in ~/.ssh/authorized_keys on the "
-				"host?)\n", repositoryHost);
-		ssh_disconnect(bucseSshSession);
-		ssh_free(bucseSshSession);
-		bucseSshSession = NULL;
-		cleanupStrings();
-		return 16;
-	}
-
-	// sftp
-	bucseSftpSession = sftp_new(bucseSshSession);
-	if (bucseSftpSession == NULL)
-	{
-		logPrintf(LOG_ERROR, "Error allocating SFTP session: %s\n",
-			ssh_get_error(bucseSshSession));
-		ssh_disconnect(bucseSshSession);
-		ssh_free(bucseSshSession);
-		bucseSshSession = NULL;
-		cleanupStrings();
-		return 17;
-	}
-
-	rc = sftp_init(bucseSftpSession);
-	if (rc != SSH_OK)
-	{
-		logPrintf(LOG_ERROR, "Error initializing SFTP session: code %d.\n",
-			sftp_get_error(bucseSftpSession));
-		sftp_free(bucseSftpSession);
-		bucseSftpSession = NULL;
-		ssh_disconnect(bucseSshSession);
-		ssh_free(bucseSshSession);
-		bucseSshSession = NULL;
-		cleanupStrings();
-		return 18;
-	}
-
-	fsyncSupported = sftp_extension_supported(bucseSftpSession, "fsync@openssh.com", "1");
-	if (!fsyncSupported) {
-		logPrintf(LOG_WARNING, "The server doesn't support fsync@openssh.com: "
-			"after a power loss of the server, the last changes may be lost "
-			"or an action may point to missing blocks\n");
-	}
-
-	statvfsSupported = sftp_extension_supported(bucseSftpSession, "statvfs@openssh.com", "2");
 
 	return 0;
 }
@@ -672,6 +750,8 @@ int destSshInit(char* repository)
 void destSshShutdown()
 {
 	cleanupStrings();
+	ssh_key_free(sshIdentity);
+	sshIdentity = NULL;
 
 	actionFilesShutdown(&sshSource);
 	freeActionNames(&unsyncedStorageFiles);
@@ -821,14 +901,24 @@ int destSshGetStorageFile(const char* filename, char *buf, size_t *size)
 	return 0;
 }
 
-int destSshAddActionFile(char* filename, char *buf, size_t size)
+// overwrite: write over a file left by an attempt that lost the connection
+static int destSshAddActionFile(char* filename, char *buf, size_t size,
+	uint64_t blocksConnection, int overwrite)
 {
+	// blocks written over an earlier connection weren't synced, and may
+	// have been lost (e.g. the server crashed)
+	if (blocksConnection != 0 && blocksConnection != connectionId) {
+		logPrintf(LOG_ERROR, "destSshAddActionFile: reconnected since the blocks "
+			"were written, they may be lost\n");
+		return ACTION_BLOCKS_LOST;
+	}
+
 	// the blocks the action uses are on disk before the action file is
 	// written, so that after a power loss a valid action never points to
 	// missing blocks
 	if (syncStorageFiles() != 0) {
 		logPrintf(LOG_ERROR, "destSshAddActionFile: syncStorageFiles() failed\n");
-		return 5;
+		return ACTION_SYNC_FAILED;
 	}
 
 	char* actionFilePath = malloc(MAX_FILEPATH_LEN);
@@ -840,7 +930,8 @@ int destSshAddActionFile(char* filename, char *buf, size_t size)
 
 	snprintf(actionFilePath, MAX_FILEPATH_LEN, "%s/%s", repositoryActionsPath, filename);
 
-	sftp_file file = sftp_open(bucseSftpSession, actionFilePath, O_WRONLY | O_CREAT | O_EXCL, 0644);
+	sftp_file file = sftp_open(bucseSftpSession, actionFilePath,
+		O_WRONLY | O_CREAT | (overwrite ? O_TRUNC : O_EXCL), 0644);
 	free(actionFilePath);
 	if (file == NULL) {
 		logPrintf(LOG_ERROR, "destSshAddActionFile: sftp_open(): %d\n",
@@ -1303,6 +1394,11 @@ static int destSshPollWatch(ActionNames* names)
 	int result = WATCH_OK;
 	char buf[4096];
 
+	// the connection was lost
+	if (watchChannel == NULL) {
+		return WATCH_FAILED;
+	}
+
 	for (;;) {
 		int n = ssh_channel_read_nonblocking(watchChannel, buf, sizeof(buf), 0);
 		if (n <= 0) {
@@ -1352,48 +1448,188 @@ static int destSshPollWatch(ActionNames* names)
 	return result;
 }
 
+// Whether the connection (or the sftp channel) is closed.
+static int connectionLost()
+{
+	return (ssh_get_status(bucseSshSession) & (SSH_CLOSED | SSH_CLOSED_ERROR)) != 0
+		|| !ssh_is_connected(bucseSshSession)
+		|| !ssh_channel_is_open(bucseSftpSession->channel)
+		|| ssh_channel_is_eof(bucseSftpSession->channel);
+}
+
+// Frees a lost connection. The blocks written over it that weren't synced
+// are forgotten: the actions that use them fail (see destSshAddActionFile()).
+static void disconnectSession()
+{
+	if (watchChannel != NULL) {
+		watchToRestart = 1;
+	}
+	destSshStopWatch();
+	freeActionNames(&unsyncedStorageFiles);
+	sftp_free(bucseSftpSession);
+	bucseSftpSession = NULL;
+	ssh_disconnect(bucseSshSession);
+	ssh_free(bucseSshSession);
+	bucseSshSession = NULL;
+}
+
+static time_t monotonicSeconds()
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec;
+}
+
+// Reconnects if the connection was lost, at most every RECONNECT_INTERVAL
+// seconds. Returns 0 or NOT_CONNECTED.
+static int ensureConnected()
+{
+	if (bucseSshSession != NULL) {
+		return 0;
+	}
+	if (lastConnectFailure != 0
+			&& monotonicSeconds() - lastConnectFailure < RECONNECT_INTERVAL) {
+		return NOT_CONNECTED;
+	}
+	if (connectSession(0) != 0) {
+		lastConnectFailure = monotonicSeconds();
+		if (lastConnectFailure == 0) {
+			lastConnectFailure = 1;
+		}
+		logPrintf(LOG_WARNING, "can't reconnect to %s, trying again in %d seconds "
+			"at the earliest\n", repositoryHost, RECONNECT_INTERVAL);
+		return NOT_CONNECTED;
+	}
+	lastConnectFailure = 0;
+	logPrintf(LOG_NOTE, "reconnected to %s\n", repositoryHost);
+	return 0;
+}
+
+// Called after a call failed: if the connection was lost, frees it and
+// returns 1.
+static int dropIfLost()
+{
+	if (bucseSshSession == NULL || !connectionLost()) {
+		return 0;
+	}
+	logPrintf(LOG_WARNING, "the connection to %s was lost, reconnecting\n",
+		repositoryHost);
+	disconnectSession();
+	return 1;
+}
+
 // a libssh session must not be used by two threads at once: the functions
 // in the tables below hold sshMutex, the ones they call don't take it again
 static pthread_mutex_t sshMutex = PTHREAD_MUTEX_INITIALIZER;
 
+// call runs only with a connection; a lost one is dropped
 #define LOCKED(call) \
 	pthread_mutex_lock(&sshMutex); \
-	int result = call; \
+	int result = ensureConnected(); \
+	if (result == 0) { \
+		result = call; \
+		if (result != 0) { \
+			dropIfLost(); \
+		} \
+	} \
+	pthread_mutex_unlock(&sshMutex); \
+	return result;
+
+// as LOCKED, and if the connection was lost, call runs again over a new one
+// (only for calls that change nothing)
+#define LOCKED_RETRY(call) \
+	pthread_mutex_lock(&sshMutex); \
+	int result = ensureConnected(); \
+	if (result == 0) { \
+		result = call; \
+		if (result != 0 && dropIfLost() && ensureConnected() == 0) { \
+			result = call; \
+		} \
+	} \
 	pthread_mutex_unlock(&sshMutex); \
 	return result;
 
 static int lockedListActionFiles(ActionNames* names)
-	{ LOCKED(destSshListActionFiles(names)) }
+	{ LOCKED_RETRY(destSshListActionFiles(names)) }
 static int lockedReadActionFile(const char* name, char** buf, size_t* size)
-	{ LOCKED(destSshReadActionFile(name, buf, size)) }
+	{ LOCKED_RETRY(destSshReadActionFile(name, buf, size)) }
 static int lockedStartWatch()
 	{ LOCKED(destSshStartWatch()) }
 static int lockedPollWatch(ActionNames* names)
-	{ LOCKED(destSshPollWatch(names)) }
+{
+	pthread_mutex_lock(&sshMutex);
+	int result = destSshPollWatch(names);
+	// so that the watch is started again after reconnecting
+	if (result == WATCH_FAILED) {
+		dropIfLost();
+	}
+	pthread_mutex_unlock(&sshMutex);
+	return result;
+}
 static void lockedStopWatch()
 {
 	pthread_mutex_lock(&sshMutex);
 	destSshStopWatch();
 	pthread_mutex_unlock(&sshMutex);
 }
+static int lockedWatchAgain()
+{
+	pthread_mutex_lock(&sshMutex);
+	int result = watchToRestart && bucseSshSession != NULL;
+	if (result) {
+		watchToRestart = 0;
+	}
+	pthread_mutex_unlock(&sshMutex);
+	return result;
+}
 static int lockedCreateDirs()
 	{ LOCKED(destSshCreateDirs()) }
 static int lockedPutStorageFile(const char* filename, char *buf, size_t size)
 	{ LOCKED(destSshPutStorageFile(filename, buf, size)) }
 static int lockedGetStorageFile(const char* filename, char *buf, size_t *size)
-	{ LOCKED(destSshGetStorageFile(filename, buf, size)) }
-static int lockedAddActionFile(char* filename, char *buf, size_t size)
-	{ LOCKED(destSshAddActionFile(filename, buf, size)) }
+	{ LOCKED_RETRY(destSshGetStorageFile(filename, buf, size)) }
 static int lockedPutRepositoryJsonFile(char *buf, size_t size)
 	{ LOCKED(destSshPutRepositoryJsonFile(buf, size)) }
 static int lockedGetRepositoryJsonFile(char *buf, size_t *size)
-	{ LOCKED(destSshGetRepositoryJsonFile(buf, size)) }
+	{ LOCKED_RETRY(destSshGetRepositoryJsonFile(buf, size)) }
 static int lockedPutRepositoryFile(char *buf, size_t size)
 	{ LOCKED(destSshPutRepositoryFile(buf, size)) }
 static int lockedGetRepositoryFile(char *buf, size_t *size)
-	{ LOCKED(destSshGetRepositoryFile(buf, size)) }
+	{ LOCKED_RETRY(destSshGetRepositoryFile(buf, size)) }
 static int lockedStatfs(struct statvfs* stbuf)
-	{ LOCKED(destSshStatfs(stbuf)) }
+	{ LOCKED_RETRY(destSshStatfs(stbuf)) }
+
+// If the connection is lost while the action file is written, the file is
+// written again over a new one (the server may hold a part of it, or all of
+// it), but only if the blocks were synced before.
+static int lockedAddActionFile(char* filename, char *buf, size_t size,
+	uint64_t blocksConnection)
+{
+	pthread_mutex_lock(&sshMutex);
+	int result = ensureConnected();
+	if (result == 0) {
+		result = destSshAddActionFile(filename, buf, size, blocksConnection, 0);
+		// the action's blocks were synced (if it has any)
+		int synced = result != ACTION_BLOCKS_LOST
+			&& (result != ACTION_SYNC_FAILED || blocksConnection == 0);
+		if (result != 0 && dropIfLost() && synced && ensureConnected() == 0) {
+			result = destSshAddActionFile(filename, buf, size, 0, 1);
+		}
+	}
+	pthread_mutex_unlock(&sshMutex);
+	return result;
+}
+
+// Reconnects first if needed, so that a flush's blocks go over the
+// connection it gets.
+static uint64_t lockedGetConnectionId()
+{
+	pthread_mutex_lock(&sshMutex);
+	ensureConnected();
+	uint64_t result = connectionId;
+	pthread_mutex_unlock(&sshMutex);
+	return result;
+}
 
 static ActionFileSource sshSource = {
 	.listActionFiles = lockedListActionFiles,
@@ -1401,6 +1637,7 @@ static ActionFileSource sshSource = {
 	.startWatch = lockedStartWatch,
 	.pollWatch = lockedPollWatch,
 	.stopWatch = lockedStopWatch,
+	.watchAgain = lockedWatchAgain,
 };
 
 int destSshTick()
@@ -1430,5 +1667,6 @@ Destination destinationSsh = {
 	.isTickable = destSshIsTickable,
 	.tick = destSshTick,
 	.statfs = lockedStatfs,
+	.getConnectionId = lockedGetConnectionId,
 };
 

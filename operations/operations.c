@@ -91,12 +91,24 @@ int addNewFile(FilesystemDir* containingDir, const char* name)
 	return 0;
 }
 
+static int writeActionFile(Action** newActions, size_t count, uint64_t blocksConnection);
+
 int encryptAndAddActionFile(Action* newAction)
 {
-	return encryptAndAddActionFiles(&newAction, 1);
+	return writeActionFile(&newAction, 1, 0);
 }
 
 int encryptAndAddActionFiles(Action** newActions, size_t count)
+{
+	return writeActionFile(newActions, count, 0);
+}
+
+int encryptAndAddBlocksActionFile(Action* newAction, uint64_t blocksConnection)
+{
+	return writeActionFile(&newAction, 1, blocksConnection);
+}
+
+static int writeActionFile(Action** newActions, size_t count, uint64_t blocksConnection)
 {
 	// once the file is written, the caller adds its actions with
 	// addAction(), which then can't fail
@@ -135,7 +147,8 @@ int encryptAndAddActionFiles(Action** newActions, size_t count)
 		return -4;
 	}
 
-	result = destination->addActionFile(newActionFileName, encryptedBuf, encryptedBufLen);
+	result = destination->addActionFile(newActionFileName, encryptedBuf, encryptedBufLen,
+		blocksConnection);
 	free(jsonData);
 	free(encryptedBuf);
 	return result;

@@ -4,6 +4,8 @@
  * Implementation of auxiliary functions used by destination implementations.
  */
 
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>

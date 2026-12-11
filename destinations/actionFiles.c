@@ -249,6 +249,18 @@ int actionFilesTick(ActionFileSource* source)
 		}
 	}
 
+	if (!watching && source->watchAgain != NULL && source->watchAgain()) {
+		if (source->startWatch() == 0) {
+			logPrintf(LOG_NOTE, "watching for new action files again\n");
+			watching = 1;
+		} else {
+			logPrintf(LOG_WARNING, "can't watch for new action files again, listing "
+				"them every %d seconds instead\n", conf.checkInterval);
+		}
+		// for the files missed meanwhile
+		ticksToListing = 0;
+	}
+
 	int listing = --ticksToListing <= 0;
 	int retrying = --ticksToRetry <= 0;
 	if (listing) {

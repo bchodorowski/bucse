@@ -341,7 +341,8 @@ int destLocalGetStorageFile(const char* filename, char *buf, size_t *size)
 	return 0;
 }
 
-int destLocalAddActionFile(char* filename, char *buf, size_t size)
+int destLocalAddActionFile(char* filename, char *buf, size_t size,
+	uint64_t blocksConnection)
 {
 	// the blocks the action uses are on disk before the action file is
 	// written, so that after a power loss a valid action never points to
