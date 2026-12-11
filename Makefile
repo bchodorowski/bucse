@@ -1,5 +1,5 @@
 CC=gcc -O2 -DFUSE_USE_VERSION=34
-CFLAGS=`pkg-config fuse3 --cflags` `pkg-config json-c --cflags` -Wall -pedantic
+CFLAGS=`pkg-config fuse3 --cflags | sed "s/-I/-isystem/g"` `pkg-config json-c --cflags` -Wall -pedantic
 LIBS=`pkg-config fuse3 --libs` `pkg-config json-c --libs` -lpthread -lssl -lcrypto -lssh -larchive
 
 all: bucse-mount bucse-init tests/bucseEncrypt
