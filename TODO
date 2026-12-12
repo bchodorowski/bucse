@@ -13,3 +13,12 @@
   salt; needs an atomic rewrite of repository.json (temporary file + rename) in both destinations
 - listing actions/ compares every listed name with every handled one (findActionName() is a linear
   search), N x M per listing: keep the handled names sorted (binary search) or in a hash set
+- read-only mounts (-R, -S): pass "ro" to the kernel too (fuse_opt_add_arg(&args, "-oro") before
+  bucse_fuse_main() if confIsReadOnly()). Now the mount is "rw" in mountinfo and access(W_OK)
+  succeeds, so WSL's file server tells Windows that a file can be deleted, and Explorer hides it
+  although unlink then fails with EROFS
+- an option (off by default, for WSL Windows) to refuse creating files named
+  *:Zone.Identifier (also as a rename target): WSL's file server stores Windows' "downloaded from
+  the internet" mark as such a file when Explorer copies one into a mount. To test on Windows
+  first: which errno makes Explorer skip the mark instead of failing the copy; if none does, accept
+  the file and discard it, without writing any action
