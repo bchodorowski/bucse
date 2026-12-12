@@ -594,6 +594,13 @@ Other locks, always taken after `bucseMutex`, never the other way round:
   `bucseMutex` held, so the tick checks again with it held before it adds a
   file's actions.
 
+## Read-only mounts
+
+With `-R` (`--read_only`, `-o ro`) or a snapshot (see below), the kernel
+mounts the filesystem read only too, so `access(W_OK)` fails and
+`/proc/mounts` shows `ro`. The operations still check it themselves, since root
+can remount it `rw`.
+
 ## Historic snapshots
 
 `bucse-mount -S TIME` (`--snapshot=TIME`, `-o snapshot=TIME`) mounts the

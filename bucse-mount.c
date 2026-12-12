@@ -391,6 +391,14 @@ int bucse_fuse_main(int argc, char *argv[], const struct fuse_operations *op,
 		goto out1;
 	}
 
+	// the kernel's read-only flag, so that e.g. access(W_OK) fails too. Added
+	// here, where the mountpoint (and a "--" before it) is already parsed;
+	// as the last option it overrides "-o rw".
+	if (confIsReadOnly() && fuse_opt_add_arg(&args, "-oro") != 0) {
+		res = 3;
+		goto out1;
+	}
+
 	fuse = fuse_new(&args, op, op_size, user_data);
 	if (fuse == NULL) {
 		res = 3;

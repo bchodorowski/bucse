@@ -95,7 +95,9 @@ assert readFile("a") == b"version 1\n"
 assert sorted(os.listdir(path("d"))) == ["x"]
 assert readFile("d/x") == b"x\n"
 
-# read only
+# read only, for the kernel too
+assert os.statvfs(mnt).f_flag & os.ST_RDONLY
+assert not os.access(path("a"), os.W_OK)
 assert os.stat(mnt).st_mode & 0o777 == 0o555
 assert os.stat(path("a")).st_mode & 0o222 == 0
 for f in [lambda: writeFile("a", b"changed\n"),
