@@ -69,8 +69,8 @@ os.close(fd)
 assert readFile("a") == content
 assert not os.path.exists(path("new"))
 
-# not both at once: libfuse fails with "--" after an option of its own
-for args in [["-R", "-o", "rw"], ["-R", "--"]]:
+# "-o rw" and "--" at once: libfuse alone fails with "unknown option(s)"
+for args in [["-R", "-o", "rw"], ["-R", "--"], ["-R", "-o", "rw", "--"]]:
     bucseTests.remount(args)
     checkKernelReadOnly(True)
     assert readFile("a") == content

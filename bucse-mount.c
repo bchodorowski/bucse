@@ -391,6 +391,20 @@ int bucse_fuse_main(int argc, char *argv[], const struct fuse_operations *op,
 		goto out1;
 	}
 
+	// libfuse leaves a "--" in args if there is also a "-o" option, and
+	// fuse_new() then rejects the options after it. The mountpoint is
+	// already taken out, so it isn't needed any more.
+	for (int i = 1; i < args.argc; i++) {
+		if (strcmp(args.argv[i], "--") == 0) {
+			free(args.argv[i]);
+			// with the NULL at the end
+			memmove(&args.argv[i], &args.argv[i + 1],
+				(args.argc - i) * sizeof(char*));
+			args.argc--;
+			break;
+		}
+	}
+
 	// the kernel's read-only flag, so that e.g. access(W_OK) fails too. Added
 	// here, where the mountpoint (and a "--" before it) is already parsed;
 	// as the last option it overrides "-o rw".
