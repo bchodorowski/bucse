@@ -10,6 +10,8 @@ struct bucse_config {
 	int checkInterval;
 	int fullCheckInterval;
 	int noWatch;
+	// refuse new files named *:Zone.Identifier
+	int noZoneIdentifier;
 	// the time of a historic snapshot (see parseUtcTime()), or NULL
 	char *snapshot;
 	// bucse-mount -e: the encryption the repository must use, NULL for aes-gcm

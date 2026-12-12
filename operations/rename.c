@@ -445,6 +445,10 @@ static int bucse_rename(const char *srcPath, const char *dstPath,
 			logPrintf(LOG_ERROR, "bucse_rename: noreplace but destination file %s found\n", dstPath);
 			return -EEXIST;
 		}
+		res = checkNewFileName(dstName);
+		if (res != 0) {
+			return res;
+		}
 		return renameFile(srcFile, srcContainingDir, dstFile, dstContainingDir, dstPath);
 	}
 

@@ -221,6 +221,7 @@ operations/operations.o: operations/operations.c \
 	destinations/dest.h \
 	log.h \
 	cache.h \
+	conf.h \
 	encryption/encr.h
 	$(CC) -c operations/operations.c -o operations/operations.o $(CFLAGS)
 

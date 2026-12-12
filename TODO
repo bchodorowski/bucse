@@ -13,8 +13,3 @@
   salt; needs an atomic rewrite of repository.json (temporary file + rename) in both destinations
 - listing actions/ compares every listed name with every handled one (findActionName() is a linear
   search), N x M per listing: keep the handled names sorted (binary search) or in a hash set
-- an option (off by default, for WSL Windows) to refuse creating files named
-  *:Zone.Identifier (also as a rename target): WSL's file server stores Windows' "downloaded from
-  the internet" mark as such a file when Explorer copies one into a mount. To test on Windows
-  first: which errno makes Explorer skip the mark instead of failing the copy; if none does, accept
-  the file and discard it, without writing any action

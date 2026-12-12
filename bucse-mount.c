@@ -186,6 +186,7 @@ static struct fuse_opt bucse_opts[] = {
 	BUCSE_OPT("-I %d", fullCheckInterval, 0),
 	BUCSE_OPT("no_watch", noWatch, 1),
 	BUCSE_OPT("-W", noWatch, 1),
+	BUCSE_OPT("no_zone_identifier", noZoneIdentifier, 1),
 	BUCSE_OPT("snapshot=%s", snapshot, 0),
 	BUCSE_OPT("-S %s", snapshot, 0),
 	// see --passphrase-file=
@@ -283,6 +284,8 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"                           also when running in the background\n"
 				"    -l FILE                same as '-olog_file=FILE'\n"
 				"    --log-file=FILE        same as '-olog_file=FILE'\n"
+				"    -o no_zone_identifier  refuse new files named *:Zone.Identifier, which\n"
+				"                           Windows adds to files copied into a mount in WSL\n"
 				"    -o ssh_identity=FILE   for an ssh:// repository: log in with the\n"
 				"                           private key FILE only (unencrypted), instead of\n"
 				"                           the ssh agent and the default keys in ~/.ssh\n"

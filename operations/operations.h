@@ -8,6 +8,10 @@ int lookupPath(const char* path, FilesystemDir** containingDir, const char** nam
 // errno, as lookupPath(), and -EACCES for a directory, -ENOENT for nothing.
 int lookupFile(const char* path, FilesystemDir** containingDir, FilesystemFile** file);
 
+// Returns 0, or -EINVAL if no new file may have this name (*:Zone.Identifier
+// with -o no_zone_identifier).
+int checkNewFileName(const char* name);
+
 // Adds an empty file, not in the repository until it is flushed. Returns 0 or
 // a negative errno.
 int addNewFile(FilesystemDir* containingDir, const char* name);

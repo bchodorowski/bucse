@@ -14,6 +14,7 @@ void confInit()
 	conf.checkInterval = 10;
 	conf.fullCheckInterval = 300;
 	conf.noWatch = 0;
+	conf.noZoneIdentifier = 0;
 }
 
 void confCleanup()

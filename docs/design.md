@@ -601,6 +601,17 @@ mounts the filesystem read only too, so `access(W_OK)` fails and
 `/proc/mounts` shows `ro`. The operations still check it themselves, since root
 can remount it `rw`.
 
+## Zone.Identifier files
+
+When Windows Explorer copies a file downloaded from the internet into a
+mount in WSL, WSL's file server stores its "downloaded from the internet"
+mark as another file, `NAME:Zone.Identifier`. With `-o no_zone_identifier`
+(off by default) bucse-mount refuses to create a file with such a name, or
+to rename one to it, with `EINVAL` (tested on Windows: Explorer then skips
+the mark silently and copies the file). Only new names are refused: files that
+are already in the repository, or that other clients add, work as usual, also
+when a directory that holds them is renamed.
+
 ## Historic snapshots
 
 `bucse-mount -S TIME` (`--snapshot=TIME`, `-o snapshot=TIME`) mounts the

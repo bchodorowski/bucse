@@ -15,6 +15,7 @@
 #include "../encryption/encr.h"
 #include "../log.h"
 #include "../cache.h"
+#include "../conf.h"
 
 #include "operations.h"
 
@@ -65,8 +66,27 @@ int lookupFile(const char* path, FilesystemDir** containingDir, FilesystemFile**
 extern Destination *destination;
 extern Encryption *encryption;
 
+int checkNewFileName(const char* name)
+{
+	static const char suffix[] = ":Zone.Identifier";
+	size_t suffixLen = sizeof(suffix) - 1;
+	size_t len = strlen(name);
+
+	if (conf.noZoneIdentifier && len >= suffixLen
+		&& strcmp(name + len - suffixLen, suffix) == 0) {
+		logPrintf(LOG_DEBUG, "refusing a new file %s\n", name);
+		return -EINVAL;
+	}
+	return 0;
+}
+
 int addNewFile(FilesystemDir* containingDir, const char* name)
 {
+	int res = checkNewFileName(name);
+	if (res != 0) {
+		return res;
+	}
+
 	FilesystemFile* newFile = calloc(1, sizeof(FilesystemFile));
 	if (newFile == NULL) {
 		logPrintf(LOG_ERROR, "addNewFile: calloc(): %s\n", strerror(errno));
