@@ -437,15 +437,15 @@ static int doFlushFile(FilesystemFile* file, int unlock)
 			memcpy(newContent, file->content, plan.newContentLen * MAX_STORAGE_NAME_LEN);
 		}
 	} else {
-		// blocks written before a reconnect may be lost, the action then
-		// fails (see dest.h)
-		if (destination->getConnectionId != NULL) {
-			blocksConnection = destination->getConnectionId();
-		}
 		if (unlock) {
 			file->flushing = 1;
 			flushesRunning++;
 			pthread_mutex_unlock(&bucseMutex);
+		}
+		// blocks written before a reconnect may be lost, the action then
+		// fails (see dest.h). Without bucseMutex: it may wait for the server.
+		if (destination->getConnectionId != NULL) {
+			blocksConnection = destination->getConnectionId();
 		}
 		int res = writeBlocks(file, &plan, newContent);
 		if (unlock) {

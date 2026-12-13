@@ -3,7 +3,8 @@
 # A flush writes its blocks without the global lock: while it waits for a
 # slow ssh server (its sftp-server stopped with SIGSTOP), listing, stat and
 # reading a cached file don't block, a write to the flushing file waits for
-# it, and another client's action is applied after it. With the local
+# it, and another client's action is applied after it. The tick thread waits
+# for the server meanwhile too, reading an action file. With the local
 # destination or --single-thread, the same steps run without stopping
 # anything.
 
@@ -32,6 +33,7 @@ with open(cachedPath, "rb") as f:
     assert f.read() == cachedData
 
 dirName, dirAction = bucseTests.makeAddDirectoryAction("remoteDir")
+dirName2, dirAction2 = bucseTests.makeAddDirectoryAction("remoteDir2")
 
 # the files stay open in other processes, see CONTRIBUTING.md
 holder1 = bucseTests.FileHolder()
@@ -48,6 +50,10 @@ if stall:
     PKILL = "pkill -%s -n -x sftp-server"
     subprocess.run(sshArgs + [PKILL % "STOP"], check=True)
     resumer = subprocess.Popen(sshArgs + ["read x; " + PKILL % "CONT"], stdin=subprocess.PIPE)
+
+    # the tick thread reads this one meanwhile, and waits for the server too
+    bucseTests.writeRepoFile("actions/" + dirName2, dirAction2)
+    threading.Event().wait(3)
 
 errors = []
 
@@ -92,7 +98,7 @@ if stall:
     assert writerWaited, "a write didn't wait for the flush of its file"
 assert not errors, errors
 
-bucseTests.waitForFiles(["remoteDir"])
+bucseTests.waitForFiles(["remoteDir"] + (["remoteDir2"] if stall else []))
 
 expected = data2 + data1[len(data2):]
 
