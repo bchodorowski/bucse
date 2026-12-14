@@ -223,7 +223,7 @@ def mountDirs(extraArgs = []):
         print(" ".join(argsList + ["-f -v 4"]))
         input()
     elif argValgrind:
-        argsList = ["valgrind", "--log-file=tmp/valgrind_%d.txt" % pid, "--error-exitcode=-1", "--leak-check=full", "--show-leak-kinds=all", "--errors-for-leak-kinds=all", "--exit-on-first-error=no", "--num-callers=30"] + argsList + ["-f"]
+        argsList = ["valgrind", "--log-file=tmp/valgrind_%d.txt" % pid, "--error-exitcode=99", "--leak-check=full", "--show-leak-kinds=all", "--errors-for-leak-kinds=all", "--exit-on-first-error=no", "--num-callers=30"] + argsList + ["-f"]
         logFiles.append("valgrind_%d.txt" % pid)
         valgrindProc = subprocess.Popen(argsList, stdout=mountOutput, stderr=subprocess.STDOUT)
     elif failOnError:
