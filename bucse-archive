@@ -99,8 +99,9 @@ archiveLocal() {
 	fi
 
 	# the tar file and its directory entry are on disk before the packed
-	# files are removed
-	tar --null -T "$tmplist" -cf "$tmpArchive" \
+	# files are removed. Nobody may write to it, from its creation on: it
+	# never changes.
+	(umask a-w && tar --null -T "$tmplist" -cf "$tmpArchive") \
 		&& sync "$tmpArchive" \
 		&& mv -- "$tmpArchive" "$archive" \
 		&& sync . \

@@ -68,7 +68,8 @@ Ranked: when goals conflict, the higher one wins.
   if there are at least `-m N` (`--min-files=N`, default 500) of them;
   otherwise it does nothing, since a small tar file gains little. The tar
   file is written under a name that starts with a dot (bucse-mount ignores
-  such files) and renamed when complete. A client that has the repository
+  such files) and renamed when complete, and it is read-only from the start,
+  as it never changes. A client that has the repository
   mounted meanwhile already has the packed actions: when it reads the tar
   file, they are dropped as duplicates (found by their contents, not by the
   file name), and a file removed after it listed the directory is skipped.

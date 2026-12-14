@@ -2,8 +2,9 @@
 
 # bucse-archive REPOSITORY packs the action files of a repository (local,
 # file:// or ssh://, like bucse-mount's -r) into one tar file in actions/ and
-# removes them; tar files already there are left alone, and so are files
-# modified in the last 5 minutes (they may still be being uploaded). The
+# removes them; the tar file is read-only. Tar files already there are left
+# alone, and so are files modified in the last 5 minutes (they may still be
+# being uploaded). The
 # repository's contents stay the same, also for a client that has it mounted
 # meanwhile: it already has the packed actions, and ignores them when it reads
 # the tar file (duplicates are found by their contents, not by the file name),
@@ -53,6 +54,10 @@ def checkArchive(repoArg, expectedTars, expectedKept = set(), minArgs = ["-m", "
     names = bucseTests.listRepoDir("actions")
     tars = [name for name in names if name.endswith(".tar")]
     kept = actionFiles()
+    if not bucseTests.parseSshRepoPath():
+        for name in tars:
+            if os.stat("%s/actions/%s" % (repo, name)).st_mode & 0o222:
+                raise Exception("%s is writable" % name)
     if len(tars) != expectedTars or kept != expectedKept:
         raise Exception("expected %d tar files and %s in actions/, got %s" % (expectedTars, expectedKept, names))
 
