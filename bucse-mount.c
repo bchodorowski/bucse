@@ -60,12 +60,21 @@
 uid_t cachedUid;
 gid_t cachedGid;
 
+// Writes the changes that aren't written yet, e.g. because a flush failed.
+static void recursivelyFlushFilesystem(FilesystemDir* dir) {
+	for (int i=0; i<dir->dirs.len; i++) {
+		recursivelyFlushFilesystem(dir->dirs.objects[i]);
+	}
+	for (int i=0; i<dir->files.len; i++) {
+		flushFile((FilesystemFile*)dir->files.objects[i]);
+	}
+}
+
 static void recursivelyFreeFilesystem(FilesystemDir* dir) {
 	for (int i=0; i<dir->dirs.len; i++) {
 		recursivelyFreeFilesystem(dir->dirs.objects[i]);
 	}
 	for (int i=0; i<dir->files.len; i++) {
-		flushFile((FilesystemFile*)dir->files.objects[i]);
 		free(dir->files.objects[i]);
 	}
 	
@@ -894,8 +903,9 @@ int main(int argc, char** argv)
 		}
 	}
 
-	// free filesystem; it flushes files with unwritten changes, which may
-	// read blocks through the cache, so the cache is cleaned up after it
+	// a flush looks paths up in the tree, so the whole tree is flushed before
+	// any of it is freed; it may also read blocks through the cache
+	recursivelyFlushFilesystem(root);
 	recursivelyFreeFilesystem(root);
 	cacheCleanup();
 	destination->shutdown();

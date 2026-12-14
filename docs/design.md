@@ -232,7 +232,8 @@ an unknown host key is never asked about: it fails, like a changed one.
   and `actions/` is listed, for the files written meanwhile.
 
 A local change whose flush failed is written only by the file's next flush
-(e.g. the next `close()` after writing to it), and is lost on unmount.
+(e.g. the next `close()` after writing to it) or on unmount; if that fails
+too, it is lost.
 
 ## Encryption
 
