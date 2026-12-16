@@ -40,16 +40,22 @@ static int bucse_truncate(const char *path, long int newSize, struct fuse_file_i
 		return RETRY_AFTER_FLUSH;
 	}
 
-	if (file->dirtyFlags != DirtyFlagNotDirty) {
+	// Local changes are flushed first, so file->size is the size the new
+	// truncSize applies to; this also makes a shrink followed by an extend
+	// zero the bytes in between (flushFile() keeps the old data only up to
+	// the last truncSize). Not needed if they only create or extend the file
+	// (e.g. its size set again before it is written): then the new truncSize
+	// replaces the pending one.
+	int onlyExtended = file->pendingWrites.len == 0
+		&& !((file->dirtyFlags & DirtyFlagPendingTrunc) && file->truncSize < file->size);
+	if (file->dirtyFlags != DirtyFlagNotDirty && !onlyExtended) {
 		if (flushFile(file) != 0) {
 			return -EIO;
 		}
 	}
 
-	// the file isn't dirty any more (see above), so file->size is its size;
-	// the flush also makes a shrink followed by an extend zero the bytes in
-	// between (flushFile() keeps the old data only up to the last truncSize)
-	if ((size_t)newSize == file->size) {
+	size_t currentSize = (file->dirtyFlags & DirtyFlagPendingTrunc) ? file->truncSize : file->size;
+	if ((size_t)newSize == currentSize) {
 		return 0;
 	}
 
@@ -59,6 +65,9 @@ static int bucse_truncate(const char *path, long int newSize, struct fuse_file_i
 	DirtyFlags oldDirtyFlags = file->dirtyFlags;
 	file->truncSize = newSize;
 	file->dirtyFlags |= DirtyFlagPendingTrunc;
+	if ((size_t)newSize == file->size) {
+		file->dirtyFlags &= ~DirtyFlagPendingTrunc;
+	}
 
 	// a truncate by path (truncate(2), no open handle) is flushed right away:
 	// no release of a handle would flush it, so it would stay pending until

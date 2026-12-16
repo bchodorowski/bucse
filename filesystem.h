@@ -47,6 +47,12 @@ typedef struct
 	size_t truncSize;
 	// set while flushFileUnlocking() writes its blocks without bucseMutex
 	int flushing;
+	// open handles that can write; a hint only: a handle opened before the
+	// file was replaced in the tree (e.g. by another client) isn't counted
+	int writeHandles;
+	// a flush that kept every pending write (see flush.h) isn't tried again
+	// before pendingWritesSize reaches this
+	size_t flushAgainAt;
 } FilesystemFile;
 
 extern FilesystemDir* root;

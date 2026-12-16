@@ -23,6 +23,8 @@
 #include "flush.h"
 
 #define RESIZE_AT_BLOCKS_COUNT 32
+// after a flush that kept every pending write
+#define HOLD_ALL_RETRY_SIZE (1024 * 1024)
 
 extern Destination *destination;
 extern Encryption *encryption;
@@ -103,17 +105,33 @@ typedef struct {
 	// one byte per block: whether it is written (or else copied over); NULL
 	// if no block is written
 	char* blocksToWrite;
+	// FLUSH_DEFER_EXTENSION: the pending extending truncate isn't applied
+	int extensionDeferred;
+	// ... and stays pending after the flush
+	int keepTrunc;
+	// FLUSH_COMPLETE_BLOCKS: the pending writes from this offset on stay
+	// pending (SIZE_MAX: none)
+	size_t heldFrom;
+	// ... and so does everything else: nothing is written
+	int holdAll;
 } FlushPlan;
 
-static int planFlush(FilesystemFile* file, FlushPlan* plan)
+static void holdIncompleteBlocks(FilesystemFile* file, FlushPlan* plan);
+
+static int planFlush(FilesystemFile* file, FlushPlan* plan, int mode)
 {
 	memset(plan, 0, sizeof(FlushPlan));
+	plan->heldFrom = SIZE_MAX;
 
 	plan->newSize = file->size;
 	// truncSize is kept until the flush succeeds (the flag is cleared then),
 	// so a failed flush can be retried with the same size
 	if (file->dirtyFlags & DirtyFlagPendingTrunc) {
-		plan->newSize = file->truncSize;
+		if ((mode & FLUSH_DEFER_EXTENSION) && file->truncSize > file->size) {
+			plan->extensionDeferred = 1;
+		} else {
+			plan->newSize = file->truncSize;
+		}
 	}
 	plan->validSize = file->size < plan->newSize ? file->size : plan->newSize;
 	for (int i=0; i<file->pendingWrites.len; i++) {
@@ -123,11 +141,15 @@ static int planFlush(FilesystemFile* file, FlushPlan* plan)
 		}
 	}
 	size_t newSize = plan->newSize;
+	plan->keepTrunc = plan->extensionDeferred && file->truncSize > newSize;
+	// the size the file will have, if a deferred truncate tells it, so that
+	// the block size fits it and doesn't have to change later
+	size_t finalSize = plan->keepTrunc && newSize > 0 ? file->truncSize : newSize;
 
 	// a file that has never been flushed with data has no block size yet
 	plan->newBlockSize = file->blockSize;
 	if (plan->newBlockSize == 0) {
-		plan->newBlockSize = getBlockSize(newSize);
+		plan->newBlockSize = getBlockSize(finalSize);
 	}
 	int newBlockSize = plan->newBlockSize;
 	if (newBlockSize > 0) {
@@ -147,7 +169,7 @@ static int planFlush(FilesystemFile* file, FlushPlan* plan)
 	// too many blocks: a bigger block size, and the whole file is rewritten
 	if (plan->newContentLen > RESIZE_AT_BLOCKS_COUNT && newBlockSize < MAX_BLOCK_SIZE) {
 		logPrintf(LOG_DEBUG, "flushFile: resize blocks\n");
-		newBlockSize = plan->newBlockSize = getBlockSize(newSize);
+		newBlockSize = plan->newBlockSize = getBlockSize(finalSize);
 		plan->newContentLen = (int)(newSize / (size_t)newBlockSize)
 			+ (int)(newSize % newBlockSize != 0);
 		plan->resizeContent = 1;
@@ -177,6 +199,9 @@ static int planFlush(FilesystemFile* file, FlushPlan* plan)
 		blocksToWrite[plan->newContentLen - 1] = 1;
 	}
 	plan->blocksToWrite = blocksToWrite;
+	if (mode & FLUSH_COMPLETE_BLOCKS) {
+		holdIncompleteBlocks(file, plan);
+	}
 
 	int count = 0;
 	for (int i=0; i<plan->newContentLen; i++) {
@@ -184,6 +209,121 @@ static int planFlush(FilesystemFile* file, FlushPlan* plan)
 	}
 	logPrintf(LOG_DEBUG, "flush file: %d blocks to write\n", count);
 	return 0;
+}
+
+static int comparePendingWrites(const void* a, const void* b)
+{
+	off_t x = (*(PendingWrite* const*)a)->offset;
+	off_t y = (*(PendingWrite* const*)b)->offset;
+	return (x > y) - (x < y);
+}
+
+// FLUSH_COMPLETE_BLOCKS: the blocks from the first one whose data isn't
+// complete (e.g. writes that arrive out of order) stay pending, so that each
+// block is written once, when it's complete, and not again by the next flush.
+static void holdIncompleteBlocks(FilesystemFile* file, FlushPlan* plan)
+{
+	// not with a resize (every block is rewritten) or a pending truncate
+	// that is applied: the held blocks must be past the kept data or hold it
+	if (plan->blocksToWrite == NULL || plan->resizeContent
+		|| ((file->dirtyFlags & DirtyFlagPendingTrunc) && !plan->extensionDeferred)) {
+		return;
+	}
+	int n = file->pendingWrites.len;
+	PendingWrite** sorted = malloc((n > 0 ? n : 1) * sizeof(PendingWrite*));
+	// the data that is there: the kept data, then the writes, merged
+	size_t (*ranges)[2] = malloc((n + 1) * sizeof(*ranges));
+	if (sorted == NULL || ranges == NULL) {
+		// everything is written then
+		free(sorted);
+		free(ranges);
+		return;
+	}
+	memcpy(sorted, file->pendingWrites.objects, n * sizeof(PendingWrite*));
+	qsort(sorted, n, sizeof(PendingWrite*), comparePendingWrites);
+	int rangeCount = 0;
+	if (plan->validSize > 0) {
+		ranges[0][0] = 0;
+		ranges[0][1] = plan->validSize;
+		rangeCount = 1;
+	}
+	for (int i=0; i<n; i++) {
+		size_t start = sorted[i]->offset;
+		size_t end = start + sorted[i]->size;
+		if (rangeCount > 0 && start <= ranges[rangeCount - 1][1]) {
+			if (end > ranges[rangeCount - 1][1]) {
+				ranges[rangeCount - 1][1] = end;
+			}
+		} else if (end > start) {
+			ranges[rangeCount][0] = start;
+			ranges[rangeCount][1] = end;
+			rangeCount++;
+		}
+	}
+	free(sorted);
+
+	// a block is complete when it has data up to its end, or up to the
+	// file's final size if a deferred truncate tells it
+	size_t finalSize = plan->extensionDeferred && plan->newSize <= file->truncSize
+		? file->truncSize : SIZE_MAX;
+	size_t blockSize = plan->newBlockSize;
+	int first = -1;
+	int r = 0;
+	for (int i=0; i<plan->newContentLen && first < 0; i++) {
+		if (!plan->blocksToWrite[i]) {
+			continue;
+		}
+		size_t start = (size_t)i * blockSize;
+		size_t end = start + blockSize < finalSize ? start + blockSize : finalSize;
+		while (r < rangeCount && ranges[r][1] <= start) {
+			r++;
+		}
+		if (r == rangeCount || ranges[r][0] > start || ranges[r][1] < end) {
+			first = i;
+		}
+	}
+	free(ranges);
+	if (first < 0) {
+		return;
+	}
+
+	size_t heldFrom = (size_t)first * blockSize;
+	size_t heldSize = 0;
+	int heldCount = 0;
+	for (int i=0; i<n; i++) {
+		PendingWrite* pw = file->pendingWrites.objects[i];
+		size_t start = pw->offset;
+		size_t end = start + pw->size;
+		if (end > heldFrom) {
+			heldCount++;
+			heldSize += end - (start > heldFrom ? start : heldFrom);
+		}
+	}
+	// too much would stay in memory (e.g. scattered writes): everything is
+	// written, as without FLUSH_COMPLETE_BLOCKS
+	if (heldSize > blockSize + MAX_PENDING_WRITES_SIZE / 2
+		|| heldCount > MAX_PENDING_WRITES_COUNT / 2) {
+		return;
+	}
+
+	int written = 0;
+	for (int i=0; i<first; i++) {
+		written += plan->blocksToWrite[i];
+	}
+	if (written == 0) {
+		plan->holdAll = 1;
+		return;
+	}
+	plan->heldFrom = heldFrom;
+	// a held block inside the kept data is copied over as it is
+	for (int i=first; i<plan->newContentLen; i++) {
+		plan->blocksToWrite[i] = 0;
+	}
+	plan->newSize = heldFrom > plan->validSize ? heldFrom : plan->validSize;
+	plan->newContentLen = (int)(plan->newSize / blockSize)
+		+ (int)(plan->newSize % blockSize != 0);
+	plan->keepTrunc = plan->extensionDeferred && file->truncSize > plan->newSize;
+	logPrintf(LOG_DEBUG, "flush file: %d blocks to write, the rest is kept\n", written);
 }
 
 // Reads the old data of new block i into dst when the block size changes: the
@@ -331,6 +471,37 @@ static int writeBlocks(FilesystemFile* file, const FlushPlan* plan, char* newCon
 	return result;
 }
 
+// Frees the pending writes that were flushed, and keeps their parts from
+// heldFrom on. Doesn't allocate: it runs after the action was written.
+static void keepHeldWrites(FilesystemFile* file, size_t heldFrom)
+{
+	int kept = 0;
+	file->pendingWritesSize = 0;
+	for (int i=0; i<file->pendingWrites.len; i++) {
+		PendingWrite* pw = file->pendingWrites.objects[i];
+		if ((size_t)pw->offset + pw->size <= heldFrom) {
+			free(pw->buf);
+			free(pw);
+			continue;
+		}
+		if ((size_t)pw->offset < heldFrom) {
+			size_t cut = heldFrom - (size_t)pw->offset;
+			memmove(pw->buf, pw->buf + cut, pw->size - cut);
+			pw->size -= cut;
+			pw->offset = (off_t)heldFrom;
+		}
+		// in their order: a later write wins where they overlap
+		file->pendingWrites.objects[kept++] = pw;
+		file->pendingWritesSize += pw->size;
+	}
+	file->pendingWrites.len = kept;
+	if (kept == 0) {
+		freeDynArray(&file->pendingWrites);
+	} else {
+		file->dirtyFlags |= DirtyFlagPendingWrite;
+	}
+}
+
 // Writes the action for the new content (it takes newContent, also when it
 // fails) and updates the file.
 static int commitFlush(FilesystemFile* file, const FlushPlan* plan, char* newContent,
@@ -385,23 +556,25 @@ static int commitFlush(FilesystemFile* file, const FlushPlan* plan, char* newCon
 	file->size = newAction->size;
 	file->blockSize = newAction->blockSize;
 	file->dirtyFlags = DirtyFlagNotDirty;
-
-	for (int i=0; i<file->pendingWrites.len; i++) {
-		PendingWrite* pw = file->pendingWrites.objects[i];
-		free(pw->buf);
-		free(pw);
+	if (plan->keepTrunc) {
+		file->dirtyFlags |= DirtyFlagPendingTrunc;
 	}
-	freeDynArray(&file->pendingWrites);
-	file->pendingWritesSize = 0;
+	file->flushAgainAt = 0;
+	keepHeldWrites(file, plan->heldFrom);
 	return 0;
 }
 
 // With unlock, bucseMutex is released while the blocks are written. Other
 // operations on the file wait meanwhile, and actions from other clients aren't
 // applied, so the file and its path stay as they are.
-static int doFlushFile(FilesystemFile* file, int unlock)
+static int doFlushFile(FilesystemFile* file, int unlock, int mode)
 {
 	if (file->dirtyFlags == DirtyFlagNotDirty) {
+		return 0;
+	}
+	// only a create or an extending truncate: left to another handle
+	if ((mode & FLUSH_DEFER_EXTENSION) && file->pendingWrites.len == 0
+		&& !((file->dirtyFlags & DirtyFlagPendingTrunc) && file->truncSize < file->size)) {
 		return 0;
 	}
 	if (file->flushing) {
@@ -416,8 +589,15 @@ static int doFlushFile(FilesystemFile* file, int unlock)
 	}
 
 	FlushPlan plan;
-	if (planFlush(file, &plan) != 0) {
+	if (planFlush(file, &plan, mode) != 0) {
 		return 1;
+	}
+	if (plan.holdAll) {
+		// tried again once more has been written
+		free(plan.blocksToWrite);
+		file->flushAgainAt = file->pendingWritesSize + HOLD_ALL_RETRY_SIZE;
+		logPrintf(LOG_DEBUG, "flush file: no block is complete yet\n");
+		return 0;
 	}
 
 	char* newContent = NULL;
@@ -466,18 +646,16 @@ static int doFlushFile(FilesystemFile* file, int unlock)
 
 int flushFile(FilesystemFile* file)
 {
-	return doFlushFile(file, 0);
+	return doFlushFile(file, 0, 0);
 }
 
-int flushFileUnlocking(FilesystemFile* file)
+int flushFileUnlocking(FilesystemFile* file, int mode)
 {
-	return doFlushFile(file, 1);
+	return doFlushFile(file, 1, mode);
 }
 
 static int bucse_flush(const char *path, struct fuse_file_info *fi)
 {
-	(void) fi;
-
 	logPrintf(LOG_DEBUG, "flush %s\n", path);
 
 	FilesystemFile *file = NULL;
@@ -492,8 +670,10 @@ static int bucse_flush(const char *path, struct fuse_file_info *fi)
 
 	// every local change is written before close() returns: a pending
 	// truncate or create too (not only writes), so that it isn't left to
-	// the release, which the kernel sends after close() returns
-	if (flushFileUnlocking(file) != 0) {
+	// the release, which the kernel sends after close() returns. While
+	// another handle can write, a create or an extension is left to it.
+	int otherWriters = file->writeHandles - (fi->fh ? 1 : 0);
+	if (flushFileUnlocking(file, otherWriters > 0 ? FLUSH_DEFER_EXTENSION : 0) != 0) {
 		return -EIO;
 	}
 

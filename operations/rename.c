@@ -135,6 +135,8 @@ static int renameFile(FilesystemFile *srcFile, FilesystemDir *srcContainingDir,
 		dstFile->contentLen = newDstAction->contentLen;
 		dstFile->size = newDstAction->size;
 		dstFile->blockSize = newDstAction->blockSize;
+		// the source's handles now refer to the destination
+		dstFile->writeHandles = srcFile->writeHandles;
 
 		free(srcFile);
 	}
@@ -237,6 +239,10 @@ static int exchangeFiles(FilesystemFile *srcFile, FilesystemDir *srcContainingDi
 	// update filesystem; the atime isn't saved, it is swapped in memory
 	FilesystemFile* files[2] = { srcFile, dstFile };
 	int64_t atimes[2] = { dstFile->atime, srcFile->atime };
+	// the handles follow the paths
+	int writeHandles = srcFile->writeHandles;
+	srcFile->writeHandles = dstFile->writeHandles;
+	dstFile->writeHandles = writeHandles;
 	for (int i=0; i<2; i++) {
 		files[i]->content = newActions[i]->content;
 		files[i]->contentLen = newActions[i]->contentLen;

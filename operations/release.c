@@ -37,7 +37,11 @@ static int bucse_release(const char *path, struct fuse_file_info *fi)
 	if (file->flushing) {
 		return RETRY_AFTER_FLUSH;
 	}
-	if (flushFileUnlocking(file) != 0) {
+	if (fi->fh && file->writeHandles > 0) {
+		file->writeHandles--;
+	}
+	// another handle that can write writes the rest when it is closed
+	if (flushFileUnlocking(file, file->writeHandles > 0 ? FLUSH_DEFER_EXTENSION : 0) != 0) {
 		return -EIO;
 	}
 

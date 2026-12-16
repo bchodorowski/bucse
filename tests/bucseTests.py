@@ -653,6 +653,36 @@ def repoDirSize(relPath):
     return total
 
 
+# Sizes of the test repository's storage blocks, {name: bytes}
+def storageSizes():
+    ssh = parseSshRepoPath()
+    if ssh:
+        sshArgs, repoPath = ssh
+        remotePath = remoteShellPath("%s/test_%d_repo/storage" % (repoPath, pid))
+        output = subprocess.run(sshArgs + ["find %s -type f -printf '%%f %%s\\n'" % remotePath],
+                                capture_output=True, check=True).stdout
+        return {name: int(size) for name, size in
+                (line.split() for line in output.decode("utf-8").splitlines())}
+    storage = "%s/test_%d_repo/storage" % (argRepoPath, pid)
+    return {name: os.path.getsize(os.path.join(storage, name)) for name in os.listdir(storage)}
+
+
+# The most a stored block can be larger than the data in it: padding to
+# BLOCK_PADDING (up to 15) and the encryption (aes 32, aes-gcm 56)
+MAX_BLOCK_OVERHEAD = 15 + 56
+
+
+# Asserts that the blocks stored since before ({name: bytes}, from
+# storageSizes()) are `blocks` blocks holding `dataSize` bytes, plus up to
+# `extra` bytes stored again (0: each byte is stored once)
+def checkNewBlocks(before, blocks, dataSize, step = "", extra = 0):
+    new = {name: size for name, size in storageSizes().items() if name not in before}
+    total = sum(new.values())
+    assert len(new) == blocks, "%s: %d blocks, expected %d" % (step, len(new), blocks)
+    assert dataSize <= total <= dataSize + extra + blocks * MAX_BLOCK_OVERHEAD, \
+        "%s: %d bytes stored for %d bytes of data in %d blocks" % (step, total, dataSize, blocks)
+
+
 def deleteRepoFile(relPath):
     ssh = parseSshRepoPath()
     if ssh:
@@ -813,6 +843,19 @@ def waitForActionsHandled(timeout = 30):
         time.sleep(remaining)
 
 
+# The writes of data[start:end] in pieces of chunk bytes, shuffled within
+# windows of window pieces: like a copy whose writes are sent in parallel and
+# arrive out of order (Windows Explorer copying into WSL). (offset, bytes)
+# pairs, for FileHolder.pwriteMany().
+def outOfOrderWrites(data, start, end, chunk, window):
+    writes = []
+    for windowStart in range(start, end, chunk * window):
+        offsets = list(range(windowStart, min(windowStart + chunk * window, end), chunk))
+        random.shuffle(offsets)
+        writes += [(o, data[o:min(o + chunk, end)]) for o in offsets]
+    return writes
+
+
 # Keeps files open in a separate process, so that their local changes stay
 # unflushed while the test runs subprocesses (openssl, ssh). FUSE flushes a
 # file whenever a descriptor of it is closed, also a forked child's copy (they
@@ -823,12 +866,18 @@ def waitForActionsHandled(timeout = 30):
 # the same way.
 fileHolderScript = """
 import json, os, sys
+def pwriteMany(fd, writes):
+    for offset, data in writes:
+        os.pwrite(fd, data.encode("latin-1"), offset)
 for line in sys.stdin:
     call = json.loads(line)
-    if call[0] == "write":
+    if call[0] in ("write", "pwrite"):
         call[2] = call[2].encode("latin-1")
     try:
-        result = getattr(os, call[0])(*call[1:])
+        if call[0] == "pwriteMany":
+            result = pwriteMany(*call[1:])
+        else:
+            result = getattr(os, call[0])(*call[1:])
         print(json.dumps(["ok", result]), flush=True)
     except OSError as e:
         print(json.dumps(["error", e.errno, e.strerror]), flush=True)
@@ -858,6 +907,14 @@ class FileHolder:
     # data is bytes
     def write(self, fd, data):
         return self.call("write", fd, data.decode("latin-1"))
+
+    def pwrite(self, fd, data, offset):
+        return self.call("pwrite", fd, data.decode("latin-1"), offset)
+
+    # writes: (offset, bytes) pairs, written in their order, one write each
+    def pwriteMany(self, fd, writes):
+        for i in range(0, len(writes), 1000):
+            self.call("pwriteMany", fd, [(o, d.decode("latin-1")) for o, d in writes[i:i + 1000]])
 
     def close(self, fd):
         self.call("close", fd)

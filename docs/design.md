@@ -377,7 +377,10 @@ applied at all. The worst case is that the last action is lost.
 
 A file's local changes (writes, a truncate, a create) are written to the
 repository when the file is closed, before `close()` returns, and a truncate
-by path (`truncate()`, with no open file) before it returns. Every action
+by path (`truncate()`, with no open file) before it returns. One exception:
+while another handle that can write to the file is open, a create or a
+size extension is written when that handle is closed (see "Flushes while a
+file is written"). Every action
 file is fsynced (and, for the local destination, so is `actions/`) before
 the operation returns, so an operation that has returned survives a power
 loss. The same goes for `repository.json` and `repository` in `bucse-init`.
@@ -385,6 +388,56 @@ SFTP can't sync a directory, so with the ssh destination the new files'
 directory entries depend on the server's filesystem (ext4, for example,
 commits them with the file's fsync). If the server doesn't support
 `fsync@openssh.com`, bucse-mount warns and nothing is synced.
+
+## Flushes while a file is written
+
+A file's local changes are flushed (written to the repository) when it is
+closed, read, renamed, given times (utimens), removed, truncated, on unmount,
+and while it is written, when its pending writes reach 128 MiB or 10240
+writes, so that a big file isn't kept in memory whole. Every flush stores
+each block it changes anew, and bucse never removes a block, so a block
+flushed again while it is still being written takes space in the repository
+twice. Two rules keep a file being written from being stored more than once:
+
+- **Complete blocks only.** A flush because of the limits doesn't store the
+  blocks from the first one whose data isn't complete yet: they stay
+  pending, and are stored once complete (or by the next other flush). A
+  block is complete when the kept data and the pending writes fill it, up to
+  its end or the file's final size, if a pending truncate tells it. Copies
+  that send several writes at once (Windows Explorer copying into WSL sends
+  1 MB pieces in parallel, which arrive out of order) would otherwise
+  store each block two or three times, and a file written sequentially the
+  partial block at the end of each such flush. If more than the block
+  size plus 64 MiB, or more than 5120 writes, would stay pending (e.g.
+  scattered writes), everything is flushed. So a file being
+  written keeps up to its block size plus 64 MiB (192 MiB with 128 MiB
+  blocks) in memory instead of 128 MiB. After a flush that could store
+  nothing, the next one is tried once 1 MiB more is pending. Not used with
+  a pending truncate that shrinks the file, or when the block size changes.
+- **A size set before the data is written isn't stored as zeroes.** Windows
+  Explorer (through WSL) creates a file, sets its size on a second handle
+  and closes that, and only then writes the data on the first one. A flush
+  while another handle that can write to the file is open (its close, or
+  the close of a read-only handle) doesn't write a pending create or a
+  pending extending truncate on its own, and doesn't extend the file past
+  its data: the last such handle's close writes them. Neither does a flush
+  because of the limits. Pending writes are still written by every close,
+  so a file kept open (e.g. a log) doesn't hold back other programs'
+  changes. A truncate on a file whose only local changes
+  create or extend it replaces the pending size without a flush. A read,
+  rename, utimens (so that the times it sets come after the file's content),
+  truncate by path and the unmount write everything.
+
+Each file counts its open handles that can write (`writeHandles`). The
+count is a hint: it moves with the file on a rename (and RENAME_EXCHANGE),
+but a handle opened before another client's action replaced the file in
+the tree is counted on the replaced one. Too low a count only means that a
+create or an extension is written at once; too high a count
+(when the file was out of the tree while a handle was closed: put aside
+during out-of-order actions, or renamed after a conflict, see "Concurrent
+changes") means that they are written by the file's next flush or on
+unmount, not when the last handle is closed. Data written to the file is
+never held back by the count.
 
 ## Finding new action files
 

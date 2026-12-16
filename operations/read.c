@@ -85,7 +85,7 @@ static int prepareRead(const char *path, size_t size, off_t offset,
 	}
 
 	if (file->dirtyFlags != DirtyFlagNotDirty) {
-		if (flushFileUnlocking(file) != 0) {
+		if (flushFileUnlocking(file, 0) != 0) {
 			return -EIO;
 		}
 	}

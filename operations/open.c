@@ -19,6 +19,15 @@
 
 #include "open.h"
 
+void noteOpenedHandle(FilesystemFile* file, struct fuse_file_info *fi)
+{
+	fi->fh = 0;
+	if ((fi->flags & O_ACCMODE) != O_RDONLY) {
+		fi->fh = 1;
+		file->writeHandles++;
+	}
+}
+
 // The caller must hold bucseMutex (bucse_create() calls it too).
 int bucse_open(const char *path, struct fuse_file_info *fi)
 {
@@ -49,6 +58,7 @@ int bucse_open(const char *path, struct fuse_file_info *fi)
 			file->truncSize = 0;
 			file->dirtyFlags |= DirtyFlagPendingTrunc;
 		}
+		noteOpenedHandle(file, fi);
 		return 0;
 	}
 	if (findDir(containingDir, fileName)) {
@@ -61,7 +71,12 @@ int bucse_open(const char *path, struct fuse_file_info *fi)
 		logPrintf(LOG_ERROR, "bucse_open: cannot do that in readOnly mode\n");
 		return -EROFS;
 	}
-	return addNewFile(containingDir, fileName);
+	res = addNewFile(containingDir, fileName);
+	if (res != 0) {
+		return res;
+	}
+	noteOpenedHandle(findFile(containingDir, fileName), fi);
+	return 0;
 }
 
 int bucse_open_guarded(const char *path, struct fuse_file_info *fi)

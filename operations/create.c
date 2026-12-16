@@ -48,7 +48,12 @@ static int bucse_create(const char *path, mode_t mode, struct fuse_file_info *fi
 		return -EEXIST;
 	}
 
-	return addNewFile(containingDir, fileName);
+	res = addNewFile(containingDir, fileName);
+	if (res != 0) {
+		return res;
+	}
+	noteOpenedHandle(findFile(containingDir, fileName), fi);
+	return 0;
 }
 
 int bucse_create_guarded(const char *path, mode_t mode, struct fuse_file_info *fi)
