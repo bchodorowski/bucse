@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <signal.h>
 #include <unistd.h>
 #include <sys/time.h>
 #include <sys/prctl.h>
@@ -692,6 +693,9 @@ int main(int argc, char** argv)
 	// no core dumps (nor ptrace by other processes of the user): memory
 	// holds the keys and plaintext
 	prctl(PR_SET_DUMPABLE, 0);
+	// past a file size limit (ulimit -f) a write fails with EFBIG instead of
+	// killing bucse-mount
+	signal(SIGXFSZ, SIG_IGN);
 
 	cachedUid = geteuid();
 	cachedGid = getegid();

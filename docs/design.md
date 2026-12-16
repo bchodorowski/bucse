@@ -353,7 +353,14 @@ inconsistent state. This rests on two rules:
   be read, is not marked as handled: bucse-mount reads it again every
   `check_interval` seconds (and when it is completed later, see "Finding new
   action files"), so an upload that was still in progress is picked up when it
-  completes. A tar file of packed actions is rejected if it can't be
+  completes. An action file whose write failed (e.g. the disk or the quota
+  is full) is removed by its writer if the destination then holds fewer
+  bytes than were written, so it isn't read again forever. One that may
+  be complete (the write failed later, at the sync or close, or the
+  connection was lost) is kept: another client may have applied it already.
+  bucse-mount ignores SIGXFSZ, so a file size limit (`ulimit -f`) fails the
+  write instead of killing it.
+  A tar file of packed actions is rejected if it can't be
   unpacked or doesn't end with the end-of-archive marker (two 512-byte
   blocks of zeros, which tar files must have); the entries read before the error are applied, and are removed
   as duplicates on the retry. Once a tar file is unpacked, an entry inside it

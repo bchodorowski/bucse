@@ -341,6 +341,21 @@ int destLocalGetStorageFile(const char* filename, char *buf, size_t *size)
 	return 0;
 }
 
+// Removes an action file whose write failed if it holds less than all of it:
+// no client accepts a part of one, and it would be read again forever.
+static void removeIfIncomplete(const char* path, size_t size)
+{
+	struct stat s;
+	if (stat(path, &s) != 0 || (uint64_t)s.st_size >= size) {
+		return;
+	}
+	if (unlink(path) != 0) {
+		logPrintf(LOG_ERROR, "removeIfIncomplete: unlink(): %s\n", strerror(errno));
+		return;
+	}
+	logPrintf(LOG_WARNING, "the incompletely written action file %s was removed\n", path);
+}
+
 int destLocalAddActionFile(char* filename, char *buf, size_t size,
 	uint64_t blocksConnection)
 {
@@ -362,11 +377,13 @@ int destLocalAddActionFile(char* filename, char *buf, size_t size,
 	snprintf(actionFilePath, MAX_FILEPATH_LEN, "%s/%s", repositoryActionsPath, filename);
 
 	int res = writeWholeFile(actionFilePath, buf, size, 1);
-	free(actionFilePath);
 	if (res != 0) {
 		logPrintf(LOG_ERROR, "destLocalAddActionFile: writeWholeFile() failed: %d\n", res);
+		removeIfIncomplete(actionFilePath, size);
+		free(actionFilePath);
 		return 3;
 	}
+	free(actionFilePath);
 	// the action file's directory entry
 	if (syncPath(repositoryActionsPath) != 0) {
 		logPrintf(LOG_ERROR, "destLocalAddActionFile: syncPath() failed\n");

@@ -925,6 +925,29 @@ int destSshGetStorageFile(const char* filename, char *buf, size_t *size)
 	return 0;
 }
 
+// Removes an action file whose write failed if the server holds less than all
+// of it: no client accepts a part of one, and it would be read again forever.
+// The server handles requests in order, so the size includes every write.
+static void removeIfIncomplete(const char* path, size_t size)
+{
+	sftp_attributes s = sftp_stat(bucseSftpSession, path);
+	if (s == NULL) {
+		// e.g. the connection was lost: a retry writes over it
+		return;
+	}
+	int incomplete = (s->flags & SSH_FILEXFER_ATTR_SIZE) && s->size < size;
+	sftp_attributes_free(s);
+	if (!incomplete) {
+		return;
+	}
+	if (sftp_unlink(bucseSftpSession, path) != 0) {
+		logPrintf(LOG_ERROR, "removeIfIncomplete: sftp_unlink(): %d\n",
+			sftp_get_error(bucseSftpSession));
+		return;
+	}
+	logPrintf(LOG_WARNING, "the incompletely written action file %s was removed\n", path);
+}
+
 // overwrite: write over a file left by an attempt that lost the connection
 static int destSshAddActionFile(char* filename, char *buf, size_t size,
 	uint64_t blocksConnection, int overwrite)
@@ -956,28 +979,34 @@ static int destSshAddActionFile(char* filename, char *buf, size_t size,
 
 	sftp_file file = sftp_open(bucseSftpSession, actionFilePath,
 		O_WRONLY | O_CREAT | (overwrite ? O_TRUNC : O_EXCL), 0644);
-	free(actionFilePath);
 	if (file == NULL) {
 		logPrintf(LOG_ERROR, "destSshAddActionFile: sftp_open(): %d\n",
 			sftp_get_error(bucseSftpSession));
+		free(actionFilePath);
 		return 2;
 	}
 
+	int result = 0;
 	ssize_t bytesWritten = sftp_write_multiple_calls(file, buf, size);
 	if (bytesWritten < 0) {
 		logPrintf(LOG_ERROR, "destSshAddActionFile: sftp_write_multiple_calls(): %d\n",
 			sftp_get_error(bucseSftpSession));
 		sftp_close(file);
-		return 3;
-	}
-	if (syncFile(file) != 0) {
+		result = 3;
+	} else if (syncFile(file) != 0) {
 		sftp_close(file);
-		return 6;
-	}
-	if (sftp_close(file) != SSH_OK) {
+		result = 6;
+	} else if (sftp_close(file) != SSH_OK) {
 		logPrintf(LOG_ERROR, "destSshAddActionFile: sftp_close(): %d\n",
 			sftp_get_error(bucseSftpSession));
-		return 4;
+		result = 4;
+	}
+	if (result != 0) {
+		removeIfIncomplete(actionFilePath, size);
+	}
+	free(actionFilePath);
+	if (result != 0) {
+		return result;
 	}
 
 	actionFilesMarkHandled(filename);
