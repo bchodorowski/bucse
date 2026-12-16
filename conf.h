@@ -24,6 +24,9 @@ struct bucse_config {
 	// -o ssh_known_hosts: the only known_hosts file for ssh://, or NULL for
 	// ~/.ssh/known_hosts (and asking about an unknown host)
 	char *sshKnownHosts;
+	// -o space_reserve: what statfs reports as used beyond the destination's
+	// usage, e.g. "2%+256M", or NULL for nothing (see parseSpaceReserve())
+	char *spaceReserve;
 	// bucse-init --ssh-no-ask: an unknown ssh host fails instead of being
 	// asked about
 	int sshNoAsk;

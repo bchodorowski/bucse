@@ -56,6 +56,10 @@ void confCleanup()
 		free(conf.sshKnownHosts);
 		conf.sshKnownHosts = NULL;
 	}
+	if (conf.spaceReserve) {
+		free(conf.spaceReserve);
+		conf.spaceReserve = NULL;
+	}
 }
 
 int confIsReadOnly()

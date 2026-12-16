@@ -580,7 +580,21 @@ to it or removed from it.
 `statvfs()` of the repository directory for the local destination,
 `statvfs@openssh.com` for ssh. A server that doesn't support that extension
 gives 1 PiB free, so that programs that check the free space before writing
-don't refuse to. It doesn't account for the encryption overhead.
+don't refuse to. It doesn't account for bucse's own overhead.
+
+That overhead is small for large files (56 bytes and up to 15 of padding
+per block) but large for small ones: each file saved adds at least one
+action file, and on the server each file takes whole filesystem blocks
+(e.g. a 100-byte file copied by Windows Explorer through WSL takes 2
+action files and a block, about 12 KiB on ext4). So a program that checks
+the free space before a copy of many small files (Explorer does) can start
+one that doesn't fit. `-o space_reserve=P%+SIZE` (e.g. `2%+256M`; `P%` or
+`SIZE` alone also work, P is at most 50) reports P% of the total plus SIZE
+less free and available than there is (at least 0), the total unchanged,
+so the reserve counts as used. 2%+256M covers a copy of about 110000 small
+files with a 50 GB limit. It only changes what statfs reports: writes can
+still use the reserve. The 1 PiB of a destination that can't tell isn't
+reduced.
 
 ## Out-of-order actions
 

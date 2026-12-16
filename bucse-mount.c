@@ -196,6 +196,7 @@ static struct fuse_opt bucse_opts[] = {
 	BUCSE_OPT("no_watch", noWatch, 1),
 	BUCSE_OPT("-W", noWatch, 1),
 	BUCSE_OPT("no_zone_identifier", noZoneIdentifier, 1),
+	BUCSE_OPT("space_reserve=%s", spaceReserve, 0),
 	BUCSE_OPT("snapshot=%s", snapshot, 0),
 	BUCSE_OPT("-S %s", snapshot, 0),
 	// see --passphrase-file=
@@ -295,6 +296,13 @@ static int bucse_opt_proc(void *data, const char *arg, int key, struct fuse_args
 				"    --log-file=FILE        same as '-olog_file=FILE'\n"
 				"    -o no_zone_identifier  refuse new files named *:Zone.Identifier, which\n"
 				"                           Windows adds to files copied into a mount in WSL\n"
+				"    -o space_reserve=P%%+SIZE\n"
+				"                           report P%% of the space plus SIZE (K, M, G or\n"
+				"                           T) less free than there is, e.g. 2%%+256M, so\n"
+				"                           that programs that check the free space don't\n"
+				"                           start a copy that bucse's own files (actions,\n"
+				"                           encryption) would make too large; P%% or SIZE\n"
+				"                           alone is fine too\n"
 				"    -o ssh_identity=FILE   for an ssh:// repository: log in with the\n"
 				"                           private key FILE only (unencrypted), instead of\n"
 				"                           the ssh agent and the default keys in ~/.ssh\n"
@@ -764,6 +772,20 @@ int main(int argc, char** argv)
 		setSnapshotTime(snapshotTime);
 		logPrintf(LOG_NOTE, "mounting a read-only snapshot of the repository at %s\n",
 			conf.snapshot);
+	}
+	if (conf.spaceReserve != NULL) {
+		unsigned percent;
+		uint64_t bytes;
+		if (parseSpaceReserve(conf.spaceReserve, &percent, &bytes) != 0) {
+			logPrintf(LOG_ERROR, "invalid space reserve '%s', expected P%%, SIZE or "
+				"P%%+SIZE with P from 0 to 50 and SIZE in bytes or with K, M, G or T, "
+				"e.g. 2%%+256M\n", conf.spaceReserve);
+			recursivelyFreeFilesystem(root);
+			fuse_opt_free_args(&args);
+			confCleanup();
+			return 2;
+		}
+		setSpaceReserve(percent, bytes);
 	}
 	if (conf.encryption != NULL && getEncryptionByName(conf.encryption) == NULL) {
 		recursivelyFreeFilesystem(root);
